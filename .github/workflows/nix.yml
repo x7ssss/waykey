@@ -1,0 +1,59 @@
+name: Nix Flake
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - flake.nix
+      - flake.lock
+      - Cargo.toml
+      - Cargo.lock
+      - src/**
+      - crates/**
+      - packaging/**
+      - .github/workflows/nix.yml
+  pull_request:
+    paths:
+      - flake.nix
+      - flake.lock
+      - Cargo.toml
+      - Cargo.lock
+      - src/**
+      - crates/**
+      - packaging/**
+      - .github/workflows/nix.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nix-build:
+    name: Evaluate & Build Nix Flake
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+
+      - name: Setup Magic Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@main
+
+      - name: Check flake evaluation
+        run: nix flake check --no-build
+
+      - name: Build default package
+        run: nix build .#default --print-build-logs
+
+      - name: Verify built binaries
+        run: |
+          ls -la result/bin/
+          for bin in waykeyd waykeyctl waykey-gui; do
+            test -x "result/bin/${bin}" || {
+              echo "Missing or non-executable binary: result/bin/${bin}" >&2
+              exit 1
+            }
+          done
