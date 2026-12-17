@@ -1,0 +1,47 @@
+# WayKey Starter Configuration
+
+[general]
+# Hardcoded safety kill-switch (LCtrl + Space + Esc is always active as a fallback)
+kill_switch = ["LCtrl", "Space", "Esc"]
+default_hotstring_mode = "auto" # "auto" | "type" | "clipboard"
+terminal_app_ids = ["kitty", "Alacritty", "foot", "wezterm", "ghostty", "konsole", "gnome-terminal", "rio"]
+# Optional device name substring filters
+include_devices = []
+exclude_devices = []
+
+# Simple 1:1 remap + tap-hold example:
+# Tap CapsLock (< 180ms) -> Esc; Hold CapsLock (>= 180ms or chorded) -> LCtrl
+[[remaps]]
+from = "CapsLock"
+to = "Esc"
+hold = "LCtrl"
+tap_timeout_ms = 180
+
+# Hotstrings (Text Expansion)
+[[hotstrings]]
+trigger = ":btw"
+replace = "by the way"
+immediate = false
+match_case = true
+
+[[hotstrings]]
+trigger = ":shrug"
+replace = "¯\\_(ツ)_/¯"
+immediate = true
+
+# Per-App Declarative Macro Hotkey
+[[hotkeys]]
+keys = ["LAlt", "1"]
+app_id = "firefox"
+actions = [
+  { type = "send_keys", keys = ["LCtrl", "L"] },
+  { type = "sleep_ms", ms = 30 },
+  { type = "type_text", text = "https://github.com" },
+  { type = "send_keys", keys = ["Enter"] },
+]
+
+# Lua Scripted Hotkey
+[[hotkeys]]
+keys = ["LCtrl", "LAlt", "M"]
+lua_file = "scripts/window_macros.lua"
+lua_func = "on_macro_trigger"

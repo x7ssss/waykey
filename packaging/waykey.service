@@ -1,0 +1,15 @@
+[Unit]
+Description=WayKey Input Remapper, Hotstring, and Macro Daemon
+Documentation=https://github.com/x7ssss/waykey
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+PassEnvironment=WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_CURRENT_DESKTOP HYPRLAND_INSTANCE_SIGNATURE KDE_FULL_SESSION
+ExecStart=%h/.local/bin/waykeyd --config %h/.config/waykey/config.toml
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

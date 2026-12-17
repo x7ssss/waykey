@@ -1,0 +1,23 @@
+# Rust build artifacts
+/target
+**/*.rs.bk
+
+# Temporary KWin scripts
+waykey-kwin-*.js
+
+# Local logs and temporary files
+*.log
+*.tmp
+
+# Editor swap, backup, and IDE files
+*.swp
+*.swo
+*.swn
+*~
+\#*#
+.#*
+.vscode/
+.idea/
+
+# OS metadata
+.DS_Store

@@ -1,0 +1,12 @@
+[Unit]
+Description=WayKey Input Remapper and Macro Daemon
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.cargo/bin/waykeyd --config %h/.config/waykey/config.toml
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

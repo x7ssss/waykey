@@ -1,0 +1,19 @@
+[package]
+name = "waykey-gui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+slint = { version = "1.19", default-features = false, features = ["backend-winit", "renderer-software", "std", "compat-1-2"] }
+toml.workspace = true
+waykey-core = { path = "../waykey-core" }
+
+[build-dependencies]
+slint-build = "1.19"

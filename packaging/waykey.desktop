@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=WayKey
+Comment=Wayland-first keyboard remapper, hotstrings, and macros
+Exec=waykey-gui
+Icon=waykey
+Terminal=false
+Categories=Utility;Settings;
+Keywords=keyboard;remap;hotstring;macro;wayland;autohotkey;

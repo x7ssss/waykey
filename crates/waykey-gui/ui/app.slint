@@ -1,0 +1,1448 @@
+// WayKey Native GUI — Slint (CPU software renderer, zero animations, matte dark neutral palette)
+
+export struct HotstringRow {
+    trigger: string,
+    replace: string,
+    immediate: bool,
+    match_case: bool,
+}
+
+export struct RemapRow {
+    from: string,
+    to: string,
+    hold: string,
+    tap_timeout_ms: string,
+}
+
+export struct HotkeyRow {
+    keys: string,
+    app_id: string,
+    summary: string,
+}
+
+component AddIcon inherits Path {
+    in property <color> icon-color: #121316;
+    width: 12px;
+    height: 12px;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 12;
+    viewbox-height: 12;
+    stroke: icon-color;
+    stroke-width: 1.6px;
+    fill: transparent;
+    MoveTo { x: 6; y: 1.5; }
+    LineTo { x: 6; y: 10.5; }
+    MoveTo { x: 1.5; y: 6; }
+    LineTo { x: 10.5; y: 6; }
+}
+
+component DeleteIcon inherits Path {
+    in property <color> icon-color: #8b919d;
+    width: 12px;
+    height: 12px;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 12;
+    viewbox-height: 12;
+    stroke: icon-color;
+    stroke-width: 1.5px;
+    fill: transparent;
+    MoveTo { x: 2.5; y: 2.5; }
+    LineTo { x: 9.5; y: 9.5; }
+    MoveTo { x: 9.5; y: 2.5; }
+    LineTo { x: 2.5; y: 9.5; }
+}
+
+component PauseIcon inherits Path {
+    in property <color> icon-color: #e4e6eb;
+    width: 12px;
+    height: 12px;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 12;
+    viewbox-height: 12;
+    stroke: icon-color;
+    stroke-width: 1.8px;
+    fill: transparent;
+    MoveTo { x: 3.5; y: 2; }
+    LineTo { x: 3.5; y: 10; }
+    MoveTo { x: 8.5; y: 2; }
+    LineTo { x: 8.5; y: 10; }
+}
+
+component PlayIcon inherits Path {
+    in property <color> icon-color: #e4e6eb;
+    width: 12px;
+    height: 12px;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 12;
+    viewbox-height: 12;
+    stroke: icon-color;
+    stroke-width: 1.4px;
+    fill: icon-color;
+    MoveTo { x: 3.2; y: 2; }
+    LineTo { x: 9.8; y: 6; }
+    LineTo { x: 3.2; y: 10; }
+    Close {}
+}
+
+component ReloadIcon inherits Path {
+    in property <color> icon-color: #e4e6eb;
+    width: 12px;
+    height: 12px;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 12;
+    viewbox-height: 12;
+    stroke: icon-color;
+    stroke-width: 1.4px;
+    fill: transparent;
+    // Open circular arc + arrowhead
+    MoveTo { x: 9.6; y: 4.5; }
+    ArcTo {
+        x: 9.2;
+        y: 8.2;
+        radius-x: 4;
+        radius-y: 4;
+        large-arc: true;
+        sweep: false;
+    }
+    MoveTo { x: 7.4; y: 4.5; }
+    LineTo { x: 9.8; y: 4.5; }
+    LineTo { x: 9.8; y: 2.1; }
+}
+
+component ImportIcon inherits Path {
+    in property <color> icon-color: #e4e6eb;
+    width: 12px;
+    height: 12px;
+    viewbox-x: 0;
+    viewbox-y: 0;
+    viewbox-width: 12;
+    viewbox-height: 12;
+    stroke: icon-color;
+    stroke-width: 1.4px;
+    fill: transparent;
+    // Downward arrow into tray
+    MoveTo { x: 6; y: 1.5; }
+    LineTo { x: 6; y: 7.5; }
+    MoveTo { x: 3.5; y: 5.2; }
+    LineTo { x: 6; y: 7.7; }
+    LineTo { x: 8.5; y: 5.2; }
+    MoveTo { x: 2; y: 8.5; }
+    LineTo { x: 2; y: 10.5; }
+    LineTo { x: 10; y: 10.5; }
+    LineTo { x: 10; y: 8.5; }
+}
+
+component DarkInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder: "";
+    in property <bool> mono: false;
+    callback accepted();
+
+    height: 34px;
+    background: #0e0f12;
+    border-width: 1px;
+    border-color: ti.has-focus ? #6ea8fe : #353945;
+    border-radius: 4px;
+    clip: true;
+
+    if root.text == "": Text {
+        x: 8px;
+        width: parent.width - 16px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.placeholder;
+        color: #717784;
+        font-size: 12px;
+        font-family: root.mono ? "monospace" : "";
+        overflow: elide;
+    }
+
+    ti := TextInput {
+        x: 8px;
+        y: 0px;
+        width: parent.width - 16px;
+        height: parent.height;
+        vertical-alignment: center;
+        text <=> root.text;
+        color: #e4e6eb;
+        selection-background-color: #6ea8fe;
+        selection-foreground-color: #121316;
+        font-size: 12px;
+        font-family: root.mono ? "monospace" : "";
+        single-line: true;
+        accepted => { root.accepted(); }
+    }
+}
+
+component DarkCheckbox inherits TouchArea {
+    in-out property <bool> checked: false;
+    in property <string> label: "";
+    height: 24px;
+    horizontal-stretch: 0;
+    mouse-cursor: pointer;
+
+    clicked => {
+        root.checked = !root.checked;
+    }
+
+    HorizontalLayout {
+        spacing: 7px;
+        alignment: start;
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            border-width: 1.5px;
+            border-color: root.checked ? #6ea8fe : #454b5a;
+            background: root.checked ? #6ea8fe : #0e0f12;
+
+            if root.checked: Path {
+                width: 10px;
+                height: 10px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                viewbox-x: 0;
+                viewbox-y: 0;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                stroke: #121316;
+                stroke-width: 1.8px;
+                fill: transparent;
+                MoveTo { x: 1.8; y: 5.2; }
+                LineTo { x: 4.2; y: 7.6; }
+                LineTo { x: 8.4; y: 2.6; }
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: #e4e6eb;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component AccentButton inherits Rectangle {
+    in property <string> label: "Add";
+    callback clicked();
+
+    horizontal-stretch: 0;
+    height: 34px;
+    min-width: 84px;
+    background: ta.pressed ? #5a94eb : (ta.has-hover ? #7db2ff : #6ea8fe);
+    border-radius: 4px;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 5px;
+        alignment: center;
+
+        AddIcon {
+            icon-color: #121316;
+            y: (parent.height - self.height) / 2;
+        }
+
+        Text {
+            text: root.label;
+            color: #121316;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component DeleteButton inherits Rectangle {
+    callback clicked();
+
+    width: 26px;
+    height: 26px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: ta.has-hover ? #3b404c : transparent;
+    background: ta.pressed ? #262930 : (ta.has-hover ? #20232a : transparent);
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    DeleteIcon {
+        icon-color: ta.has-hover ? #e4e6eb : #8b919d;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+}
+
+component HeaderButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    in property <int> icon-kind: 0; // 0 = pause, 1 = play, 2 = reload, 3 = import
+    callback clicked();
+
+    horizontal-stretch: 0;
+    height: 32px;
+    background: !root.enabled ? #16181c : (ta.pressed ? #262930 : (ta.has-hover ? #20232a : #1a1c21));
+    border-width: 1px;
+    border-color: #262930;
+    border-radius: 4px;
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 10px;
+        spacing: 5px;
+        alignment: center;
+
+        if root.icon-kind == 0: PauseIcon {
+            icon-color: root.enabled ? #e4e6eb : #8b919d;
+            y: (parent.height - self.height) / 2;
+        }
+        if root.icon-kind == 1: PlayIcon {
+            icon-color: root.enabled ? #6ea8fe : #8b919d;
+            y: (parent.height - self.height) / 2;
+        }
+        if root.icon-kind == 2: ReloadIcon {
+            icon-color: root.enabled ? #e4e6eb : #8b919d;
+            y: (parent.height - self.height) / 2;
+        }
+        if root.icon-kind == 3: ImportIcon {
+            icon-color: root.enabled ? #e4e6eb : #8b919d;
+            y: (parent.height - self.height) / 2;
+        }
+
+        Text {
+            text: root.label;
+            color: root.enabled ? #e4e6eb : #8b919d;
+            font-size: 12px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component TabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 30px;
+    background: root.active ? #262930 : (ta.has-hover ? #20232a : transparent);
+    border-radius: 4px;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.active ? #6ea8fe : #8b919d;
+            font-size: 12px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component SegmentOption inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 26px;
+    background: root.active ? #262930 : (ta.has-hover ? #20232a : transparent);
+    border-radius: 3px;
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        alignment: center;
+
+        Text {
+            text: root.label;
+            color: root.active ? #6ea8fe : #8b919d;
+            font-size: 11px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component TagBadge inherits Rectangle {
+    in property <string> text;
+    in property <bool> accent: false;
+
+    height: 20px;
+    background: #121316;
+    border-width: 1px;
+    border-color: #262930;
+    border-radius: 3px;
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            color: root.accent ? #6ea8fe : #8b919d;
+            font-size: 11px;
+            font-family: "monospace";
+            vertical-alignment: center;
+        }
+    }
+}
+
+component TelemetryRow inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <bool> accent-value: false;
+
+    height: 30px;
+
+    HorizontalLayout {
+        spacing: 12px;
+
+        Text {
+            width: 170px;
+            text: root.label;
+            color: #8b919d;
+            font-size: 12px;
+            font-family: "monospace";
+            vertical-alignment: center;
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.value;
+            color: root.accent-value ? #6ea8fe : #e4e6eb;
+            font-size: 12px;
+            font-family: "monospace";
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "WayKey";
+    preferred-width: 820px;
+    preferred-height: 540px;
+    min-width: 740px;
+    min-height: 460px;
+    background: #121316;
+
+    // Navigation: 0 = Hotstrings, 1 = Remaps, 2 = Hotkeys, 3 = Status
+    in-out property <int> active-tab: 0;
+
+    // Live daemon status (from IPC)
+    in-out property <bool> daemon-online: false;
+    in-out property <bool> daemon-paused: false;
+    in-out property <string> daemon-state-text: "Offline";
+    in-out property <string> telemetry-state: "Daemon not running";
+    in-out property <string> telemetry-window-backend: "-";
+    in-out property <string> telemetry-active-app-id: "-";
+    in-out property <string> telemetry-is-terminal: "-";
+    in-out property <string> telemetry-rule-counts: "-";
+    in-out property <string> telemetry-kill-switch: "LCtrl + Space + Esc";
+
+    // Config & footer state
+    in-out property <string> config-path-text: "";
+    in-out property <string> footer-message: "Ready";
+    in-out property <bool> footer-is-error: false;
+    in-out property <int> default-hotstring-mode: 0; // 0 = auto, 1 = type, 2 = clipboard
+
+    // AHK import feedback panel state
+    in-out property <bool> import-picking: false;
+    in-out property <bool> import-panel-visible: false;
+    in-out property <string> import-summary: "";
+    in-out property <[string]> import-unsupported: [];
+
+    // Models
+    in-out property <[HotstringRow]> hotstrings: [];
+    in-out property <[RemapRow]> remaps: [];
+    in-out property <[HotkeyRow]> hotkeys: [];
+
+    // Hotstring form state
+    in-out property <string> hs-trigger: "";
+    in-out property <string> hs-replace: "";
+    in-out property <bool> hs-immediate: false;
+    in-out property <bool> hs-match-case: false;
+
+    // Remap form state
+    in-out property <string> rm-from: "";
+    in-out property <string> rm-to: "";
+    in-out property <string> rm-hold: "";
+    in-out property <string> rm-timeout: "180";
+
+    // Hotkey form state
+    in-out property <string> hk-keys: "";
+    in-out property <string> hk-app-id: "";
+    in-out property <int> hk-action-kind: 0; // 0 = Type Text, 1 = Send Keys, 2 = Lua Script
+    in-out property <string> hk-action-value: "";
+
+    // Callbacks
+    callback import-ahk();
+    callback toggle-pause();
+    callback reload-daemon();
+    callback open-config();
+    callback set-hotstring-mode(int);
+    callback add-hotstring();
+    callback delete-hotstring(int);
+    callback add-remap();
+    callback delete-remap(int);
+    callback add-hotkey();
+    callback delete-hotkey(int);
+
+    VerticalLayout {
+        spacing: 0px;
+
+        // ------------------------------------------------------------------
+        // Pinned Top Header Bar (3-column balanced: spacer | centered tabs | actions)
+        // ------------------------------------------------------------------
+        Rectangle {
+            vertical-stretch: 0;
+            height: 48px;
+            background: #1a1c21;
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 8px;
+
+                // Left column: empty spacer balancing right-side button group
+                Rectangle {
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                    min-width: 0px;
+                }
+
+                // Center column: dead-center tab switcher
+                Rectangle {
+                    horizontal-stretch: 0;
+                    height: 34px;
+                    y: (parent.height - self.height) / 2;
+                    background: #121316;
+                    border-width: 1px;
+                    border-color: #262930;
+                    border-radius: 5px;
+
+                    HorizontalLayout {
+                        padding: 2px;
+                        spacing: 2px;
+
+                        TabButton {
+                            label: "Hotstrings";
+                            active: root.active-tab == 0;
+                            clicked => { root.active-tab = 0; }
+                        }
+                        TabButton {
+                            label: "Remaps";
+                            active: root.active-tab == 1;
+                            clicked => { root.active-tab = 1; }
+                        }
+                        TabButton {
+                            label: "Hotkeys";
+                            active: root.active-tab == 2;
+                            clicked => { root.active-tab = 2; }
+                        }
+                        TabButton {
+                            label: "Status";
+                            active: root.active-tab == 3;
+                            clicked => { root.active-tab = 3; }
+                        }
+                    }
+                }
+
+                // Right column: Import .ahk, Pause/Resume, and Reload (fixed height 32px)
+                Rectangle {
+                    horizontal-stretch: 1;
+                    preferred-width: 0px;
+                    min-width: 240px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: end;
+
+                        HeaderButton {
+                            y: (parent.height - self.height) / 2;
+                            label: "Import .ahk";
+                            icon-kind: 3;
+                            enabled: !root.import-picking;
+                            clicked => { root.import-ahk(); }
+                        }
+
+                        HeaderButton {
+                            y: (parent.height - self.height) / 2;
+                            label: root.daemon-paused ? "Resume" : "Pause";
+                            icon-kind: root.daemon-paused ? 1 : 0;
+                            enabled: root.daemon-online;
+                            clicked => { root.toggle-pause(); }
+                        }
+
+                        HeaderButton {
+                            y: (parent.height - self.height) / 2;
+                            label: "Reload";
+                            icon-kind: 2;
+                            enabled: root.daemon-online;
+                            clicked => { root.reload-daemon(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1px header divider
+        Rectangle {
+            height: 1px;
+            background: #262930;
+        }
+
+        // ------------------------------------------------------------------
+        // Dismissible AHK Import Result Panel
+        // ------------------------------------------------------------------
+        if root.import-panel-visible: Rectangle {
+            vertical-stretch: 0;
+            background: #1a1c21;
+
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.import-summary;
+                        color: #e4e6eb;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 0;
+                        height: 26px;
+                        background: dismiss-ta.pressed ? #262930 : (dismiss-ta.has-hover ? #20232a : #121316);
+                        border-width: 1px;
+                        border-color: #353945;
+                        border-radius: 4px;
+
+                        dismiss-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.import-panel-visible = false; }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            alignment: center;
+
+                            Text {
+                                text: "Dismiss";
+                                color: #e4e6eb;
+                                font-size: 11px;
+                                font-weight: 500;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                if root.import-unsupported.length > 0: Rectangle {
+                    background: #121316;
+                    border-width: 1px;
+                    border-color: #262930;
+                    border-radius: 4px;
+                    height: min(120px, root.import-unsupported.length * 22px + 12px);
+
+                    Flickable {
+                        width: 100%;
+                        height: 100%;
+                        content-width: self.width;
+                        content-height: unsup-list.preferred-height;
+
+                        unsup-list := VerticalLayout {
+                            width: parent.width;
+                            padding: 6px;
+                            spacing: 2px;
+                            alignment: start;
+
+                            for line in root.import-unsupported: Text {
+                                height: 20px;
+                                text: line;
+                                color: #d4a04a;
+                                font-size: 11px;
+                                font-family: "monospace";
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.import-panel-visible: Rectangle {
+            height: 1px;
+            background: #262930;
+        }
+
+        // ------------------------------------------------------------------
+        // Middle Content Area
+        // ------------------------------------------------------------------
+        Rectangle {
+            vertical-stretch: 1;
+            background: #121316;
+
+            // TAB 0: HOTSTRINGS
+            if root.active-tab == 0: VerticalLayout {
+                width: 100%;
+                height: 100%;
+                padding: 14px;
+                spacing: 12px;
+
+                // Inline add form
+                Rectangle {
+                    vertical-stretch: 0;
+                    background: #1a1c21;
+                    border-width: 1px;
+                    border-color: #262930;
+                    border-radius: 6px;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            DarkInput {
+                                preferred-width: 160px;
+                                min-width: 140px;
+                                horizontal-stretch: 0;
+                                text <=> root.hs-trigger;
+                                placeholder: "Trigger (e.g. @@)";
+                                mono: true;
+                                accepted => { root.add-hotstring(); }
+                            }
+
+                            DarkInput {
+                                horizontal-stretch: 1;
+                                text <=> root.hs-replace;
+                                placeholder: "Replacement (e.g. email@example.com)";
+                                accepted => { root.add-hotstring(); }
+                            }
+
+                            AccentButton {
+                                label: "Add";
+                                clicked => { root.add-hotstring(); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 16px;
+                            alignment: start;
+
+                            DarkCheckbox {
+                                checked <=> root.hs-immediate;
+                                label: "Immediate";
+                            }
+
+                            DarkCheckbox {
+                                checked <=> root.hs-match-case;
+                                label: "Match case";
+                            }
+                        }
+                    }
+                }
+
+                // Empty state fills remaining height
+                if root.hotstrings.length == 0: Rectangle {
+                    vertical-stretch: 1;
+                    background: #1a1c21;
+                    border-width: 1px;
+                    border-color: #262930;
+                    border-radius: 6px;
+
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "No hotstrings configured.";
+                        color: #8b919d;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Scrollable list of hotstrings
+                if root.hotstrings.length > 0: Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: hs-list.preferred-height;
+
+                    hs-list := VerticalLayout {
+                        width: parent.width;
+                        spacing: 6px;
+                        alignment: start;
+
+                        for item[idx] in root.hotstrings: Rectangle {
+                            height: 40px;
+                            background: #1a1c21;
+                            border-width: 1px;
+                            border-color: #262930;
+                            border-radius: 5px;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                spacing: 10px;
+
+                                Text {
+                                    width: 110px;
+                                    text: item.trigger;
+                                    color: #6ea8fe;
+                                    font-size: 12px;
+                                    font-family: "monospace";
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: "->";
+                                    color: #8b919d;
+                                    font-size: 12px;
+                                    font-family: "monospace";
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: item.replace;
+                                    color: #e4e6eb;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                if item.immediate: TagBadge {
+                                    text: "immediate";
+                                    y: (parent.height - self.height) / 2;
+                                }
+
+                                if item.match_case: TagBadge {
+                                    text: "match_case";
+                                    y: (parent.height - self.height) / 2;
+                                }
+
+                                DeleteButton {
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.delete-hotstring(idx); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TAB 1: REMAPS
+            if root.active-tab == 1: VerticalLayout {
+                width: 100%;
+                height: 100%;
+                padding: 14px;
+                spacing: 12px;
+
+                // Inline add form
+                Rectangle {
+                    vertical-stretch: 0;
+                    background: #1a1c21;
+                    border-width: 1px;
+                    border-color: #262930;
+                    border-radius: 6px;
+
+                    HorizontalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+
+                        DarkInput {
+                            horizontal-stretch: 1;
+                            text <=> root.rm-from;
+                            placeholder: "From (e.g. CapsLock)";
+                            mono: true;
+                            accepted => { root.add-remap(); }
+                        }
+
+                        DarkInput {
+                            horizontal-stretch: 1;
+                            text <=> root.rm-to;
+                            placeholder: "To (e.g. Esc)";
+                            mono: true;
+                            accepted => { root.add-remap(); }
+                        }
+
+                        DarkInput {
+                            horizontal-stretch: 1;
+                            text <=> root.rm-hold;
+                            placeholder: "Hold (optional)";
+                            mono: true;
+                            accepted => { root.add-remap(); }
+                        }
+
+                        DarkInput {
+                            preferred-width: 82px;
+                            min-width: 72px;
+                            horizontal-stretch: 0;
+                            text <=> root.rm-timeout;
+                            placeholder: "180 ms";
+                            mono: true;
+                            accepted => { root.add-remap(); }
+                        }
+
+                        AccentButton {
+                            label: "Add";
+                            clicked => { root.add-remap(); }
+                        }
+                    }
+                }
+
+                // Empty state fills remaining height
+                if root.remaps.length == 0: Rectangle {
+                    vertical-stretch: 1;
+                    background: #1a1c21;
+                    border-width: 1px;
+                    border-color: #262930;
+                    border-radius: 6px;
+
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "No remaps configured.";
+                        color: #8b919d;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Scrollable list of remaps
+                if root.remaps.length > 0: Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: rm-list.preferred-height;
+
+                    rm-list := VerticalLayout {
+                        width: parent.width;
+                        spacing: 6px;
+                        alignment: start;
+
+                        for item[idx] in root.remaps: Rectangle {
+                            height: 40px;
+                            background: #1a1c21;
+                            border-width: 1px;
+                            border-color: #262930;
+                            border-radius: 5px;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                spacing: 10px;
+
+                                Text {
+                                    width: 120px;
+                                    text: item.from;
+                                    color: #6ea8fe;
+                                    font-size: 12px;
+                                    font-family: "monospace";
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: "->";
+                                    color: #8b919d;
+                                    font-size: 12px;
+                                    font-family: "monospace";
+                                    vertical-alignment: center;
+                                }
+
+                                Text {
+                                    width: 120px;
+                                    text: item.to;
+                                    color: #e4e6eb;
+                                    font-size: 12px;
+                                    font-family: "monospace";
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+
+                                        if item.hold != "": TagBadge {
+                                            text: "hold: " + item.hold;
+                                            y: (parent.height - self.height) / 2;
+                                        }
+
+                                        if item.hold != "": TagBadge {
+                                            text: item.tap_timeout_ms + "ms";
+                                            y: (parent.height - self.height) / 2;
+                                        }
+                                    }
+                                }
+
+                                DeleteButton {
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.delete-remap(idx); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TAB 2: HOTKEYS
+            if root.active-tab == 2: VerticalLayout {
+                width: 100%;
+                height: 100%;
+                padding: 14px;
+                spacing: 12px;
+
+                // Inline add form
+                Rectangle {
+                    vertical-stretch: 0;
+                    background: #1a1c21;
+                    border-width: 1px;
+                    border-color: #262930;
+                    border-radius: 6px;
+
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            DarkInput {
+                                horizontal-stretch: 1;
+                                text <=> root.hk-keys;
+                                placeholder: "Keys (e.g. LAlt, 1)";
+                                mono: true;
+                                accepted => { root.add-hotkey(); }
+                            }
+
+                            DarkInput {
+                                preferred-width: 150px;
+                                min-width: 130px;
+                                horizontal-stretch: 0;
+                                text <=> root.hk-app-id;
+                                placeholder: "App ID (optional)";
+                                mono: true;
+                                accepted => { root.add-hotkey(); }
+                            }
+
+                            // Action type selector
+                            Rectangle {
+                                horizontal-stretch: 0;
+                                height: 34px;
+                                background: #0e0f12;
+                                border-width: 1px;
+                                border-color: #353945;
+                                border-radius: 4px;
+
+                                HorizontalLayout {
+                                    padding: 3px;
+                                    spacing: 2px;
+
+                                    SegmentOption {
+                                        y: (parent.height - self.height) / 2;
+                                        label: "Type Text";
+                                        active: root.hk-action-kind == 0;
+                                        clicked => { root.hk-action-kind = 0; }
+                                    }
+                                    SegmentOption {
+                                        y: (parent.height - self.height) / 2;
+                                        label: "Send Keys";
+                                        active: root.hk-action-kind == 1;
+                                        clicked => { root.hk-action-kind = 1; }
+                                    }
+                                    SegmentOption {
+                                        y: (parent.height - self.height) / 2;
+                                        label: "Lua Script";
+                                        active: root.hk-action-kind == 2;
+                                        clicked => { root.hk-action-kind = 2; }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            DarkInput {
+                                horizontal-stretch: 1;
+                                text <=> root.hk-action-value;
+                                mono: root.hk-action-kind != 0;
+                                placeholder: root.hk-action-kind == 0
+                                    ? "Text to type (e.g. https://github.com)"
+                                    : (root.hk-action-kind == 1
+                                        ? "Keys to send (e.g. LCtrl, L)"
+                                        : "Lua script (e.g. script.lua or script.lua:smart_snippet)");
+                                accepted => { root.add-hotkey(); }
+                            }
+
+                            AccentButton {
+                                label: "Add";
+                                clicked => { root.add-hotkey(); }
+                            }
+                        }
+                    }
+                }
+
+                // Empty state fills remaining height
+                if root.hotkeys.length == 0: Rectangle {
+                    vertical-stretch: 1;
+                    background: #1a1c21;
+                    border-width: 1px;
+                    border-color: #262930;
+                    border-radius: 6px;
+
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "No hotkeys configured.";
+                        color: #8b919d;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Scrollable list of hotkeys
+                if root.hotkeys.length > 0: Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: hk-list.preferred-height;
+
+                    hk-list := VerticalLayout {
+                        width: parent.width;
+                        spacing: 6px;
+                        alignment: start;
+
+                        for item[idx] in root.hotkeys: Rectangle {
+                            height: 40px;
+                            background: #1a1c21;
+                            border-width: 1px;
+                            border-color: #262930;
+                            border-radius: 5px;
+
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                spacing: 10px;
+
+                                Text {
+                                    width: 135px;
+                                    text: item.keys;
+                                    color: #6ea8fe;
+                                    font-size: 12px;
+                                    font-family: "monospace";
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                if item.app_id != "": TagBadge {
+                                    text: item.app_id;
+                                    accent: true;
+                                    y: (parent.height - self.height) / 2;
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: item.summary;
+                                    color: #e4e6eb;
+                                    font-size: 12px;
+                                    font-family: "monospace";
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                DeleteButton {
+                                    y: (parent.height - self.height) / 2;
+                                    clicked => { root.delete-hotkey(idx); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // TAB 3: STATUS
+            if root.active-tab == 3: Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: status-body.preferred-height;
+
+                status-body := VerticalLayout {
+                    width: parent.width;
+                    padding: 14px;
+                    spacing: 12px;
+                    alignment: start;
+
+                    // Live telemetry surface
+                    Rectangle {
+                        background: #1a1c21;
+                        border-width: 1px;
+                        border-color: #262930;
+                        border-radius: 6px;
+
+                        VerticalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 0px;
+
+                            TelemetryRow {
+                                label: "daemon_state";
+                                value: root.telemetry-state;
+                                accent-value: root.daemon-online && !root.daemon-paused;
+                            }
+                            Rectangle { height: 1px; background: #262930; }
+
+                            TelemetryRow {
+                                label: "window_backend";
+                                value: root.telemetry-window-backend;
+                            }
+                            Rectangle { height: 1px; background: #262930; }
+
+                            TelemetryRow {
+                                label: "active_app_id";
+                                value: root.telemetry-active-app-id;
+                            }
+                            Rectangle { height: 1px; background: #262930; }
+
+                            TelemetryRow {
+                                label: "is_terminal";
+                                value: root.telemetry-is-terminal;
+                            }
+                            Rectangle { height: 1px; background: #262930; }
+
+                            TelemetryRow {
+                                label: "loaded_rules";
+                                value: root.telemetry-rule-counts;
+                            }
+                            Rectangle { height: 1px; background: #262930; }
+
+                            TelemetryRow {
+                                label: "kill_switch";
+                                value: root.telemetry-kill-switch;
+                            }
+                        }
+                    }
+
+                    // Global hotstring mode + Open config.toml
+                    Rectangle {
+                        background: #1a1c21;
+                        border-width: 1px;
+                        border-color: #262930;
+                        border-radius: 6px;
+
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 12px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            spacing: 12px;
+
+                            Text {
+                                text: "default_hotstring_mode";
+                                color: #8b919d;
+                                font-size: 12px;
+                                font-family: "monospace";
+                                vertical-alignment: center;
+                            }
+
+                            Rectangle {
+                                height: 30px;
+                                background: #121316;
+                                border-width: 1px;
+                                border-color: #262930;
+                                border-radius: 4px;
+
+                                HorizontalLayout {
+                                    padding: 2px;
+                                    spacing: 2px;
+
+                                    SegmentOption {
+                                        label: "auto";
+                                        active: root.default-hotstring-mode == 0;
+                                        clicked => { root.set-hotstring-mode(0); }
+                                    }
+                                    SegmentOption {
+                                        label: "type";
+                                        active: root.default-hotstring-mode == 1;
+                                        clicked => { root.set-hotstring-mode(1); }
+                                    }
+                                    SegmentOption {
+                                        label: "clipboard";
+                                        active: root.default-hotstring-mode == 2;
+                                        clicked => { root.set-hotstring-mode(2); }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                            }
+
+                            Rectangle {
+                                height: 30px;
+                                background: open-ta.pressed ? #262930 : (open-ta.has-hover ? #20232a : #121316);
+                                border-width: 1px;
+                                border-color: #262930;
+                                border-radius: 4px;
+
+                                open-ta := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.open-config(); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: "Open config.toml";
+                                        color: #e4e6eb;
+                                        font-size: 12px;
+                                        font-weight: 500;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1px footer divider
+        Rectangle {
+            height: 1px;
+            background: #262930;
+        }
+
+        // ------------------------------------------------------------------
+        // Pinned Bottom Footer Bar
+        // ------------------------------------------------------------------
+        Rectangle {
+            vertical-stretch: 0;
+            height: 30px;
+            background: #1a1c21;
+
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 10px;
+
+                // Left: live daemon status dot + state text
+                HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 6px;
+                    alignment: start;
+
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        background: !root.daemon-online ? #6b7280 : (root.daemon-paused ? #d4a04a : #4ea86d);
+                    }
+
+                    Text {
+                        text: root.daemon-state-text;
+                        color: root.daemon-online ? #e4e6eb : #8b919d;
+                        font-size: 11px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // Subtle divider between status and config path
+                Rectangle {
+                    horizontal-stretch: 0;
+                    width: 1px;
+                    height: 12px;
+                    y: (parent.height - self.height) / 2;
+                    background: #353945;
+                }
+
+                // Config path
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.config-path-text;
+                    color: #8b919d;
+                    font-size: 11px;
+                    font-family: "monospace";
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                // Right: last save/reload status message
+                Text {
+                    horizontal-stretch: 0;
+                    text: root.footer-message;
+                    color: root.footer-is-error ? #e57373 : #8b919d;
+                    font-size: 11px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,116 @@
+[general]
+kill_switch = [
+    "LCtrl",
+    "Space",
+    "Esc",
+]
+include_devices = []
+exclude_devices = []
+default_hotstring_mode = "auto"
+terminal_app_ids = [
+    "kitty",
+    "Alacritty",
+    "foot",
+    "wezterm",
+    "ghostty",
+    "konsole",
+    "gnome-terminal",
+    "rio",
+]
+
+[[remaps]]
+from = "CapsLock"
+to = "Esc"
+hold = "LCtrl"
+tap_timeout_ms = 180
+
+[[hotstrings]]
+trigger = ":btw"
+replace = "by the way"
+immediate = false
+match_case = true
+
+[[hotstrings]]
+trigger = ":shrug"
+replace = '¯\_(ツ)_/¯'
+immediate = true
+match_case = false
+
+[[hotstrings]]
+trigger = ":sig"
+replace = """
+Best regards,
+WayKey User"""
+immediate = false
+match_case = false
+
+[[hotstrings]]
+trigger = "@@"
+replace = "your.email@example.com"
+immediate = true
+match_case = false
+
+[[hotkeys]]
+keys = [
+    "LAlt",
+    "1",
+]
+app_id = "firefox"
+suppress = true
+
+[[hotkeys.actions]]
+type = "send_keys"
+keys = [
+    "LCtrl",
+    "L",
+]
+
+[[hotkeys.actions]]
+type = "sleep_ms"
+ms = 30
+
+[[hotkeys.actions]]
+type = "type_text"
+text = "https://github.com"
+
+[[hotkeys.actions]]
+type = "send_keys"
+keys = ["Enter"]
+
+[[hotkeys]]
+keys = [
+    "LAlt",
+    "1",
+]
+app_id = "kitty"
+suppress = true
+
+[[hotkeys.actions]]
+type = "send_keys"
+keys = [
+    "LCtrl",
+    "L",
+]
+
+[[hotkeys.actions]]
+type = "sleep_ms"
+ms = 20
+
+[[hotkeys.actions]]
+type = "type_text"
+text = "git status"
+
+[[hotkeys.actions]]
+type = "send_keys"
+keys = ["Enter"]
+
+[[hotkeys]]
+keys = [
+    "LCtrl",
+    "LAlt",
+    "M",
+]
+actions = []
+lua_file = "script.lua"
+lua_func = "smart_snippet"
+suppress = true

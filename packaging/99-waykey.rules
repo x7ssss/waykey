@@ -1,0 +1,6 @@
+# Grant members of the `input` group read/write access to /dev/uinput and /dev/input/event*
+# Install to: /etc/udev/rules.d/99-waykey.rules
+# Then run: sudo udevadm control --reload-rules && sudo udevadm trigger
+
+KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"
+SUBSYSTEM=="input", KERNEL=="event*", GROUP="input", MODE="0660"
