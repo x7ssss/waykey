@@ -7,3 +7,4 @@ Icon=waykey
 Terminal=false
 Categories=Utility;Settings;
 Keywords=keyboard;remap;hotstring;macro;wayland;autohotkey;
+StartupWMClass=waykey

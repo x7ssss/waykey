@@ -67,6 +67,9 @@ fn main() -> Result<()> {
     };
 
     let ui = AppWindow::new()?;
+    if let Err(err) = slint::set_xdg_app_id("waykey") {
+        eprintln!("warning: failed to set Wayland/X11 app_id: {err}");
+    }
     let state = Rc::new(RefCell::new(AppState {
         config_path: config_path.clone(),
         socket_path: socket_path.clone(),

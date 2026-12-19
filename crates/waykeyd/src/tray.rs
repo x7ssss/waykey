@@ -12,13 +12,22 @@ use waykey_core::{IpcRequest, IpcResponse};
 /// Standard ARGB32 icon sizes exported to StatusNotifierHost (KDE Plasma, Waybar, etc.).
 pub const TRAY_ICON_SIZES: [i32; 2] = [32, 64];
 
-/// Active state monochrome foreground color (`#e4e6eb`).
-const COLOR_ACTIVE: (u8, u8, u8) = (0xe4, 0xe6, 0xeb);
+/// Active state back keycap color (`#3b82f6`).
+const COLOR_BACK_ACTIVE: (u8, u8, u8) = (0x3b, 0x82, 0xf6);
 
-/// Paused state muted foreground color (`#6b7280`).
-const COLOR_PAUSED: (u8, u8, u8) = (0x6b, 0x72, 0x80);
+/// Paused state muted gray back keycap color (`#6b7280`).
+const COLOR_BACK_PAUSED: (u8, u8, u8) = (0x6b, 0x72, 0x80);
 
-/// Generate 32x32 and 64x64 ARGB32 geometric tray icons for the requested state.
+/// Front keycap charcoal fill color (`#181b22`).
+const COLOR_FRONT_FILL: (u8, u8, u8) = (0x18, 0x1b, 0x22);
+
+/// Front keycap border stroke color (`#cbd5e1`).
+const COLOR_FRONT_STROKE: (u8, u8, u8) = (0xcb, 0xd5, 0xe1);
+
+/// Bidirectional swap arrow stroke color (`#f8fafc`).
+const COLOR_ARROWS: (u8, u8, u8) = (0xf8, 0xfa, 0xfc);
+
+/// Generate 32x32 and 64x64 ARGB32 dual-keycap tray icons for the requested state.
 pub fn generate_tray_icons(paused: bool) -> Vec<Icon> {
     TRAY_ICON_SIZES
         .iter()
@@ -26,73 +35,64 @@ pub fn generate_tray_icons(paused: bool) -> Vec<Icon> {
         .collect()
 }
 
-/// Render a single `size x size` ARGB32 (`[A, R, G, B]` network byte order) geometric keycap icon.
-///
-/// The icon consists of:
+/// Render a single `size x size` ARGB32 (`[A, R, G, B]` network byte order) dual-keycap icon
+/// matching `packaging/waykey.svg`:
 /// - Transparent background (`alpha = 0`)
-/// - Crisp rounded-square keycap outline
-/// - Sharp minimal geometric `W` glyph centered inside
-/// - When `paused == true`, muted palette with a clean diagonal slash and knockout halo
+/// - Back rounded-square keycap: blue (`#3b82f6`) when active, muted gray (`#6b7280`) when paused
+/// - Front overlapping charcoal keycap (`#181b22`) with `#cbd5e1` stroke
+/// - Crisp `#f8fafc` bidirectional remap arrows inside the front keycap
 pub fn render_tray_icon(size: i32, paused: bool) -> Icon {
     let dim = size.max(1) as usize;
     let mut data = vec![0u8; dim * dim * 4];
-    let s = dim as f32;
-    let (r, g, b) = if paused { COLOR_PAUSED } else { COLOR_ACTIVE };
-
-    // Keycap rounded-square geometry.
-    let cx = s * 0.5;
-    let cy = s * 0.5;
-    let half_extent = s * 0.40;
-    let corner_radius = s * 0.14;
-    let stroke_width = (s * 0.085).max(2.0);
-
-    // Sharp minimal `W` polyline vertices inside the keycap.
-    let w_pts = [
-        (0.27 * s, 0.30 * s),
-        (0.37 * s, 0.70 * s),
-        (0.50 * s, 0.43 * s),
-        (0.63 * s, 0.70 * s),
-        (0.73 * s, 0.30 * s),
-    ];
-
-    // Paused diagonal slash endpoints (kept well inside the canvas so corners stay alpha = 0).
-    let slash_a = (0.17 * s, 0.17 * s);
-    let slash_b = (0.83 * s, 0.83 * s);
-    let slash_width = (s * 0.09).max(2.0);
-    let halo_pad = (s * 0.055).max(1.25);
+    let scale = dim as f32 / 64.0;
+    let aa = 1.0 / scale;
+    let back_color = if paused {
+        COLOR_BACK_PAUSED
+    } else {
+        COLOR_BACK_ACTIVE
+    };
 
     for y in 0..dim {
-        let py = y as f32 + 0.5;
+        let py = (y as f32 + 0.5) / scale;
         for x in 0..dim {
-            let px = x as f32 + 0.5;
+            let px = (x as f32 + 0.5) / scale;
 
-            // Signed distance to rounded-square keycap outline.
-            let sd_box = sd_rounded_box(px - cx, py - cy, half_extent, half_extent, corner_radius);
-            let sd_outline = sd_box.abs() - stroke_width * 0.5;
+            let mut dst = [0.0f32; 4];
 
-            // Signed distance to the 4 segments forming the `W` glyph.
-            let d_w = sd_segment((px, py), w_pts[0], w_pts[1])
-                .min(sd_segment((px, py), w_pts[1], w_pts[2]))
-                .min(sd_segment((px, py), w_pts[2], w_pts[3]))
-                .min(sd_segment((px, py), w_pts[3], w_pts[4]));
-            let sd_w = d_w - stroke_width * 0.5;
+            // 1. Back keycap: rect x=6 y=6 width=32 height=32 rx=7
+            let sd_back = sd_rounded_box(px - 22.0, py - 22.0, 16.0, 16.0, 7.0);
+            let back_cov = (0.5 - sd_back / aa).clamp(0.0, 1.0);
+            dst = composite_over(dst, back_color, back_cov);
 
-            let sd_base = sd_outline.min(sd_w);
-            let base_cov = (0.5 - sd_base).clamp(0.0, 1.0);
+            // 2. Front keycap fill: rect x=20 y=20 width=38 height=38 rx=7
+            let sd_front = sd_rounded_box(px - 39.0, py - 39.0, 19.0, 19.0, 7.0);
+            let front_fill_cov = (0.5 - sd_front / aa).clamp(0.0, 1.0);
+            dst = composite_over(dst, COLOR_FRONT_FILL, front_fill_cov);
 
-            let coverage = if paused {
-                let d_slash = sd_segment((px, py), slash_a, slash_b);
-                let sd_slash = d_slash - slash_width * 0.5;
-                let sd_halo = d_slash - (slash_width * 0.5 + halo_pad);
-                let slash_cov = (0.5 - sd_slash).clamp(0.0, 1.0);
-                let halo_cov = (0.5 - sd_halo).clamp(0.0, 1.0);
-                (base_cov * (1.0 - halo_cov)).max(slash_cov)
-            } else {
-                base_cov
-            };
+            // 3. Front keycap stroke: stroke-width=2.5
+            let sd_front_stroke = sd_front.abs() - 1.25;
+            let front_stroke_cov = (0.5 - sd_front_stroke / aa).clamp(0.0, 1.0);
+            dst = composite_over(dst, COLOR_FRONT_STROKE, front_stroke_cov);
 
-            let alpha = (coverage * 255.0).round() as u8;
+            // 4. Bidirectional arrows: stroke-width=3, round caps & joins
+            //    Top:    M29 34h19m-5-4.5L48 34l-5 4.5
+            //    Bottom: M49 44H30m5-4.5L30 44l5 4.5
+            let d_arrows = sd_segment((px, py), (29.0, 34.0), (48.0, 34.0))
+                .min(sd_segment((px, py), (43.0, 29.5), (48.0, 34.0)))
+                .min(sd_segment((px, py), (48.0, 34.0), (43.0, 38.5)))
+                .min(sd_segment((px, py), (49.0, 44.0), (30.0, 44.0)))
+                .min(sd_segment((px, py), (35.0, 39.5), (30.0, 44.0)))
+                .min(sd_segment((px, py), (30.0, 44.0), (35.0, 48.5)));
+            let sd_arrows = d_arrows - 1.5;
+            let arrow_cov = (0.5 - sd_arrows / aa).clamp(0.0, 1.0);
+            dst = composite_over(dst, COLOR_ARROWS, arrow_cov);
+
+            let alpha_f = dst[3].clamp(0.0, 1.0);
+            let alpha = (alpha_f * 255.0).round() as u8;
             if alpha > 0 {
+                let r = ((dst[0] / alpha_f).clamp(0.0, 1.0) * 255.0).round() as u8;
+                let g = ((dst[1] / alpha_f).clamp(0.0, 1.0) * 255.0).round() as u8;
+                let b = ((dst[2] / alpha_f).clamp(0.0, 1.0) * 255.0).round() as u8;
                 let idx = (y * dim + x) * 4;
                 data[idx] = alpha;
                 data[idx + 1] = r;
@@ -107,6 +107,20 @@ pub fn render_tray_icon(size: i32, paused: bool) -> Icon {
         height: size,
         data,
     }
+}
+
+/// Porter-Duff source-over compositing in premultiplied RGBA space.
+fn composite_over(dst: [f32; 4], rgb: (u8, u8, u8), alpha: f32) -> [f32; 4] {
+    if alpha <= 0.0 {
+        return dst;
+    }
+    let inv = 1.0 - alpha;
+    [
+        (rgb.0 as f32 / 255.0) * alpha + dst[0] * inv,
+        (rgb.1 as f32 / 255.0) * alpha + dst[1] * inv,
+        (rgb.2 as f32 / 255.0) * alpha + dst[2] * inv,
+        alpha + dst[3] * inv,
+    ]
 }
 
 /// Signed distance to an axis-aligned rounded box centered at the origin.
@@ -473,7 +487,11 @@ mod tests {
             assert_eq!(icons[1].width, 64);
             assert_eq!(icons[1].height, 64);
 
-            let (exp_r, exp_g, exp_b) = if paused { COLOR_PAUSED } else { COLOR_ACTIVE };
+            let exp_back = if paused {
+                COLOR_BACK_PAUSED
+            } else {
+                COLOR_BACK_ACTIVE
+            };
 
             for icon in &icons {
                 assert_eq!(
@@ -497,26 +515,51 @@ mod tests {
                     );
                 }
 
-                // Must contain non-empty foreground pixels matching the state's monochrome palette.
-                let mut opaque_count = 0usize;
-                for chunk in icon.data.as_chunks::<4>().0 {
-                    if chunk[0] > 0 {
-                        assert_eq!(
-                            (chunk[1], chunk[2], chunk[3]),
-                            (exp_r, exp_g, exp_b),
-                            "non-transparent pixels must match monochrome palette"
-                        );
-                        if chunk[0] >= 200 {
-                            opaque_count += 1;
-                        }
-                    }
-                }
-                assert!(
-                    opaque_count > (icon.width as usize),
-                    "icon {}x{} paused={paused} must render visible geometry (got {opaque_count} opaque pixels)",
+                // Sample exposed back keycap (12, 12 in 64x64 space), front charcoal interior (25, 25),
+                // and arrow shaft (39, 34).
+                let back_px = pixel_at(icon, (12 * icon.width) / 64, (12 * icon.height) / 64);
+                assert_eq!(
+                    back_px,
+                    [255, exp_back.0, exp_back.1, exp_back.2],
+                    "exposed back keycap must match state color for {}x{} paused={paused}",
                     icon.width,
                     icon.height
                 );
+
+                let front_px = pixel_at(icon, (25 * icon.width) / 64, (25 * icon.height) / 64);
+                assert_eq!(
+                    front_px,
+                    [
+                        255,
+                        COLOR_FRONT_FILL.0,
+                        COLOR_FRONT_FILL.1,
+                        COLOR_FRONT_FILL.2
+                    ],
+                    "front keycap interior must be charcoal for {}x{} paused={paused}",
+                    icon.width,
+                    icon.height
+                );
+
+                let arrow_px = pixel_at(icon, (39 * icon.width) / 64, (34 * icon.height) / 64);
+                assert_eq!(
+                    arrow_px[0], 255,
+                    "arrow shaft must be fully opaque for {}x{} paused={paused}",
+                    icon.width, icon.height
+                );
+                assert!(
+                    arrow_px[1] >= 180 && arrow_px[2] >= 180 && arrow_px[3] >= 180,
+                    "arrow shaft must be bright light foreground for {}x{} paused={paused}, got {:?}",
+                    icon.width,
+                    icon.height,
+                    arrow_px
+                );
+                if icon.width == 64 {
+                    assert_eq!(
+                        arrow_px,
+                        [255, COLOR_ARROWS.0, COLOR_ARROWS.1, COLOR_ARROWS.2],
+                        "arrow shaft at 64x64 must match #f8fafc"
+                    );
+                }
             }
         }
     }
