@@ -45,10 +45,20 @@ impl KeyState {
 /// Normalized input event flowing through the WayKey pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InputEvent {
-    Key { code: KeyCode, state: KeyState },
-    MouseMove { dx: i32, dy: i32 },
-    MouseWheel { delta: i32 },
-    MouseHWheel { delta: i32 },
+    Key {
+        code: KeyCode,
+        state: KeyState,
+    },
+    MouseMove {
+        dx: i32,
+        dy: i32,
+    },
+    MouseWheel {
+        delta: i32,
+    },
+    MouseHWheel {
+        delta: i32,
+    },
     /// Lossless passthrough for additional `evdev` events (`EV_ABS`, `EV_MSC`, hi-res scroll,
     /// or unmapped keycodes) so grabbed composite devices never silently drop frames.
     Raw {
@@ -88,10 +98,12 @@ pub struct DeviceInfo {
     pub product: u16,
     /// Device supports any `EV_KEY` event (keyboard keys, consumer keys, or mouse buttons).
     pub supports_keys: bool,
-    /// Device supports standard keyboard keys (e.g. `KEY_A`, `KEY_ENTER`, `KEY_ESC`, `KEY_SPACE`).
+    /// Device supports standard alphanumeric keyboard keys (`KEY_A`..`KEY_Z`, `KEY_ENTER`, `KEY_SPACE`).
     pub supports_keyboard_keys: bool,
     /// Device supports relative pointer axes (`EV_REL`).
     pub supports_relative: bool,
+    /// Device supports `EV_ABS` touchpad, touchscreen, drawing tablet, or gamepad/joystick axes.
+    pub supports_abs_pointer_or_gamepad: bool,
 }
 
 /// Returns `true` if the device matches WayKey's own virtual `uinput` device signature.
@@ -104,9 +116,10 @@ pub fn is_virtual_waykey_device(info: &DeviceInfo) -> bool {
 }
 
 /// Returns `true` if the device is a pointer-only interface (e.g., standalone mouse or a
-/// composite keyboard's `"Evision AK820 Mouse"` sub-interface) with no keyboard keys.
+/// composite keyboard's `"Evision AK820 Mouse"` sub-interface) with no keyboard keys
+/// and no `EV_ABS` touchpad/tablet/gamepad axes.
 pub fn is_pointer_only_device(info: &DeviceInfo) -> bool {
-    info.supports_relative && !info.supports_keyboard_keys
+    info.supports_relative && !info.supports_keyboard_keys && !info.supports_abs_pointer_or_gamepad
 }
 
 /// Determines whether `waykeyd` should exclusively grab (`EVIOCGRAB`) a given input device.
@@ -122,8 +135,9 @@ pub fn should_grab_device(
     should_grab_device_with_options(info, include_devices, exclude_devices, true)
 }
 
-/// Extended device filter that can optionally skip pointer-only interfaces when no config
-/// rule intercepts pointer/mouse button input.
+/// Extended device filter that grabs real keyboards by default, excludes `EV_ABS`
+/// touchpads/touchscreens/tablets/gamepads and non-keyboard key devices (e.g. power buttons),
+/// and optionally grabs pointer-only mouse interfaces when a config rule intercepts mouse buttons.
 pub fn should_grab_device_with_options(
     info: &DeviceInfo,
     include_devices: &[String],
@@ -157,10 +171,20 @@ pub fn should_grab_device_with_options(
             .any(|pat| !pat.is_empty() && name_lower.contains(&pat.to_ascii_lowercase()));
     }
 
-    // Skip pointer-only interfaces (e.g. "Evision AK820 Mouse") when no rule intercepts mouse buttons.
-    if !grab_pointer_devices && is_pointer_only_device(info) {
+    // Explicitly exclude EV_ABS touchpads, touchscreens, drawing tablets, and gamepads by default.
+    if info.supports_abs_pointer_or_gamepad {
         return false;
     }
 
-    true
+    // Grab real keyboards (devices advertising standard alphanumeric keyboard keys).
+    if info.supports_keyboard_keys {
+        return true;
+    }
+
+    // Grab pointer-only interfaces (e.g. mice) only when a rule intercepts mouse buttons.
+    if grab_pointer_devices && is_pointer_only_device(info) {
+        return true;
+    }
+
+    false
 }

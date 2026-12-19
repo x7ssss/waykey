@@ -7,14 +7,18 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
-use waykey_core::{default_socket_path, shared_active_window, ActiveWindow, CompiledConfig};
+use waykey_core::{
+    default_config_path, default_socket_path, shared_active_window, ActiveWindow, CompiledConfig,
+};
 
 use waykeyd::clipboard::WaylandClipboard;
 use waykeyd::daemon::{run_daemon_loop, DaemonExit, DaemonRuntimeHandles};
 use waykeyd::input::{EvdevInputSource, UinputWriter, UINPUT_SETTLE_DELAY};
 use waykeyd::ipc_server::run_ipc_server;
+use waykeyd::lock::{default_lock_path, InstanceLock};
 use waykeyd::tray::spawn_tray;
 use waykeyd::window_backends::detect_window_provider;
+use waykeyd::window_backends::kde::{watch_kde_keyboard_layout, KdeWindowProvider};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -53,16 +57,32 @@ async fn main() -> Result<()> {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
     tracing_subscriber::fmt().with_env_filter(env_filter).init();
 
-    let config = match &cli.config {
+    let (config, active_config_path) = match cli.config {
         Some(path) => {
             info!(path = %path.display(), "loading configuration");
-            CompiledConfig::from_file(path)
-                .with_context(|| format!("failed to load config from {}", path.display()))?
+            let cfg = CompiledConfig::from_file(&path)
+                .with_context(|| format!("failed to load config from {}", path.display()))?;
+            (cfg, Some(path))
         }
-        None => {
-            info!("no --config provided; using default empty configuration");
-            CompiledConfig::default()
-        }
+        None => match default_config_path() {
+            Some(path) if path.is_file() => {
+                info!(path = %path.display(), "auto-loading default user configuration");
+                let cfg = CompiledConfig::from_file(&path)
+                    .with_context(|| format!("failed to load config from {}", path.display()))?;
+                (cfg, Some(path))
+            }
+            Some(path) => {
+                info!(
+                    path = %path.display(),
+                    "no --config provided and default config not found; using default empty configuration"
+                );
+                (CompiledConfig::default(), Some(path))
+            }
+            None => {
+                info!("no --config provided; using default empty configuration");
+                (CompiledConfig::default(), None)
+            }
+        },
     };
 
     info!(
@@ -76,6 +96,17 @@ async fn main() -> Result<()> {
         info!("--dry-run enabled; exiting without grabbing devices");
         return Ok(());
     }
+
+    // Acquire exclusive single-instance lock before touching uinput, IPC, or evdev devices.
+    let lock_path = default_lock_path();
+    let Some(_instance_lock) = InstanceLock::try_acquire(&lock_path)? else {
+        warn!(
+            path = %lock_path.display(),
+            "another waykeyd instance is already running; exiting cleanly"
+        );
+        return Ok(());
+    };
+    info!(path = %lock_path.display(), "acquired single-instance lock");
 
     // Two-phase shutdown tokens:
     // 1. `daemon_cancel` stops the event loop, aborts macros/Lua, and flushes all held virtual keys.
@@ -176,7 +207,7 @@ async fn main() -> Result<()> {
         None
     } else {
         Some(spawn_tray(
-            cli.config.clone(),
+            active_config_path.clone(),
             tray_control_tx,
             paused_rx,
             daemon_cancel.clone(),
@@ -194,10 +225,23 @@ async fn main() -> Result<()> {
     )
     .context("failed to start evdev input reader")?;
 
+    // Start dynamic KDE keyboard layout tracker over D-Bus when running on KDE Plasma.
+    let layout_change_rx = if KdeWindowProvider::is_kde_session() {
+        let (layout_tx, layout_rx) = mpsc::unbounded_channel();
+        let layout_cancel = daemon_cancel.clone();
+        tokio::spawn(async move {
+            watch_kde_keyboard_layout(layout_tx, layout_cancel).await;
+        });
+        Some(layout_rx)
+    } else {
+        None
+    };
+
     let handles = DaemonRuntimeHandles {
-        config_path: cli.config,
+        config_path: active_config_path,
         window_backend_name,
         window_change_rx: Some(win_change_rx),
+        layout_change_rx,
         control_rx: Some(control_rx),
         inspect_tx: Some(inspect_tx),
         paused_tx: Some(paused_tx),

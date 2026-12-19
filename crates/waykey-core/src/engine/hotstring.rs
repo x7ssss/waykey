@@ -24,6 +24,7 @@ pub struct HotstringEngine {
     tracker: XkbTracker,
     buffer: VecDeque<char>,
     active_shortcut_mods: HashSet<KeyCode>,
+    last_match_was_word_boundary: bool,
 }
 
 impl HotstringEngine {
@@ -37,13 +38,32 @@ impl HotstringEngine {
             tracker: XkbTracker::new(xkb_layout, xkb_variant),
             buffer: VecDeque::with_capacity(MAX_RING_BUFFER_LEN),
             active_shortcut_mods: HashSet::new(),
+            last_match_was_word_boundary: false,
         }
+    }
+
+    /// Returns `true` if the most recent [`HotstringEngine::process_event`] call matched a
+    /// word-boundary (non-immediate) hotstring.
+    pub fn last_match_was_word_boundary(&self) -> bool {
+        self.last_match_was_word_boundary
     }
 
     /// Replace hotstring rules while preserving XKB modifier state.
     pub fn set_rules(&mut self, rules: Vec<CompiledHotstring>) {
         self.rules = rules;
         self.buffer.clear();
+    }
+
+    /// Update the active XKB keyboard layout dynamically and clear the rolling buffer so
+    /// partial characters from the previous layout cannot merge with the new layout.
+    pub fn set_layout(&mut self, layout: &str, variant: &str) {
+        self.tracker.set_layout(layout, variant);
+        self.buffer.clear();
+    }
+
+    /// Returns `true` if the active XKB layout is plain US QWERTY.
+    pub fn is_us_qwerty(&self) -> bool {
+        self.tracker.is_us_qwerty()
     }
 
     /// Clear the rolling character buffer (e.g., on window focus change or pause).
@@ -70,6 +90,8 @@ impl HotstringEngine {
 
     /// Process a post-remap [`InputEvent`] and return a [`HotstringExpansion`] if a trigger matched.
     pub fn process_event(&mut self, event: InputEvent) -> Option<HotstringExpansion> {
+        self.last_match_was_word_boundary = false;
+
         let InputEvent::Key { code, state } = event else {
             return None;
         };
@@ -127,8 +149,9 @@ impl HotstringEngine {
             }
             self.push_char(ch);
             if matched_expansion.is_none() {
-                if let Some(exp) = self.match_rules() {
+                if let Some((exp, is_word_boundary)) = self.match_rules() {
                     self.buffer.clear();
+                    self.last_match_was_word_boundary = is_word_boundary;
                     matched_expansion = Some(exp);
                 }
             }
@@ -149,7 +172,7 @@ impl HotstringEngine {
         self.buffer.push_back(ch);
     }
 
-    fn match_rules(&self) -> Option<HotstringExpansion> {
+    fn match_rules(&self) -> Option<(HotstringExpansion, bool)> {
         if self.rules.is_empty() || self.buffer.is_empty() {
             return None;
         }
@@ -179,11 +202,19 @@ impl HotstringEngine {
 
                 let typed: String = slice.iter().collect();
                 let replacement = apply_case(&typed, &rule.replace, rule.match_case);
-                return Some(HotstringExpansion {
-                    backspaces: tlen,
-                    replacement,
-                    inject_mode: rule.inject_mode,
-                });
+                let inject_mode = if self.tracker.is_us_qwerty() {
+                    rule.inject_mode
+                } else {
+                    InjectMode::Clipboard
+                };
+                return Some((
+                    HotstringExpansion {
+                        backspaces: tlen,
+                        replacement,
+                        inject_mode,
+                    },
+                    false,
+                ));
             } else {
                 // Word-boundary trigger: requires at least trigger_len + 1 chars, ending with boundary.
                 if buf_len < tlen + 1 {
@@ -205,11 +236,19 @@ impl HotstringEngine {
                 let typed: String = slice.iter().collect();
                 let mut replacement = apply_case(&typed, &rule.replace, rule.match_case);
                 replacement.push(boundary_ch);
-                return Some(HotstringExpansion {
-                    backspaces: tlen + 1,
-                    replacement,
-                    inject_mode: rule.inject_mode,
-                });
+                let inject_mode = if self.tracker.is_us_qwerty() {
+                    rule.inject_mode
+                } else {
+                    InjectMode::Clipboard
+                };
+                return Some((
+                    HotstringExpansion {
+                        backspaces: tlen + 1,
+                        replacement,
+                        inject_mode,
+                    },
+                    true,
+                ));
             }
         }
 

@@ -57,7 +57,7 @@ jobs:
           install -m 0755 scripts/uninstall.sh "${PKG_DIR}/uninstall.sh"
 
           install -m 0644 packaging/99-waykey.rules "${PKG_DIR}/packaging/99-waykey.rules"
-          install -m 0644 packaging/waykey.service "${PKG_DIR}/packaging/waykey.service"
+          install -m 0644 packaging/waykeyd.service "${PKG_DIR}/packaging/waykeyd.service"
           install -m 0644 packaging/waykey.desktop "${PKG_DIR}/packaging/waykey.desktop"
           install -m 0644 packaging/waykey.svg "${PKG_DIR}/packaging/waykey.svg"
 

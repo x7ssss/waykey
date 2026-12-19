@@ -52,7 +52,7 @@ sudo usermod -aG input "$USER"
 Log out and back in so the `input` group membership takes effect, then enable and start the user service:
 
 ```bash
-systemctl --user enable --now waykey.service
+systemctl --user enable --now waykeyd.service
 ```
 
 Make sure `~/.local/bin` is in your `PATH`.
@@ -69,7 +69,19 @@ cargo build --release
 ./scripts/install.sh
 ```
 
-Then run the `udev` and `usermod` steps above (or pass `--system` to `./scripts/install.sh`), log out and back in, and enable `waykey.service`.
+Then run the `udev` and `usermod` steps above (or pass `--system` to `./scripts/install.sh`), log out and back in, and enable `waykeyd.service`.
+
+## Security & Permissions
+
+Adding your user to the `input` group lets any process running as your user read raw keyboard events from `/dev/input/event*`. This is the same trade-off made by other user-space remappers such as `kanata` and `espanso`, and avoids running the daemon as `root`. On systems using `systemd-logind`, you can also grant active-session access to `/dev/uinput` with `TAG+="uaccess"` in `/etc/udev/rules.d/99-waykey.rules` if you prefer session-scoped access to `uinput`.
+
+## Conflicts
+
+Stop `keyd`, `kanata`, `interception-tools`, or any other daemon that exclusively grabs `/dev/input/event*` devices before starting `waykeyd`. Running multiple `evdev` grabbers at the same time can cause missed key releases and stuck modifiers.
+
+## Custom Hardware Filtering
+
+If you have foot pedals, macro pads, or extra HID devices that you want to skip or target specifically, set `exclude_devices` or `include_devices` under `[general]` in `~/.config/waykey/config.toml` (for example, `exclude_devices = ["Foot Pedal"]` or `include_devices = ["Keychron"]`). `exclude_devices` takes precedence over `include_devices`.
 
 ## Emergency Kill-Switch
 

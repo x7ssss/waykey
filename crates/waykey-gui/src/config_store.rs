@@ -1,7 +1,9 @@
 use anyhow::{bail, Context, Result};
 use std::path::{Path, PathBuf};
 use waykey_core::config::schema::DEFAULT_TAP_TIMEOUT_MS;
-use waykey_core::config::{HotkeyRule, HotstringRule, MacroAction, MouseButton, RemapRule};
+use waykey_core::config::{
+    HotkeyRule, HotstringRule, MacroAction, MouseButton, RemapRule, TapHoldMode,
+};
 use waykey_core::{Config, InjectMode};
 
 /// Default user configuration path (`$XDG_CONFIG_HOME/waykey/config.toml` or `~/.config/waykey/config.toml`).
@@ -125,6 +127,7 @@ pub fn add_remap(
         to: to.to_string(),
         hold: hold_opt,
         tap_timeout_ms: timeout,
+        tap_hold_mode: TapHoldMode::default(),
     });
     Ok(())
 }
@@ -138,9 +141,10 @@ pub fn delete_remap(config: &mut Config, index: usize) -> Result<()> {
     Ok(())
 }
 
-/// Parse a comma-separated key list (e.g. `"LAlt, 1"`).
-pub fn parse_key_list(csv: &str) -> Vec<String> {
-    csv.split(',')
+/// Parse a comma- or `+`-separated key list (e.g. `"LCtrl+Alt+T"` or `"LAlt, 1"`).
+pub fn parse_key_list(input: &str) -> Vec<String> {
+    input
+        .split([',', '+'])
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string)
@@ -157,7 +161,7 @@ pub fn add_hotkey(
 ) -> Result<()> {
     let keys = parse_key_list(keys_csv);
     if keys.is_empty() {
-        bail!("specify at least one key (e.g. LAlt, 1)");
+        bail!("specify at least one key (e.g. LCtrl+Alt+T)");
     }
 
     let app_id_opt = {
@@ -365,6 +369,16 @@ mod tests {
         assert_eq!(
             format_hotkey_summary(&cfg.hotkeys[0]),
             "lua: script.lua::smart_snippet"
+        );
+    }
+
+    #[test]
+    fn parse_key_list_supports_plus_and_comma_separators() {
+        assert_eq!(parse_key_list("LCtrl+Alt+T"), vec!["LCtrl", "Alt", "T"]);
+        assert_eq!(parse_key_list("LAlt, 1"), vec!["LAlt", "1"]);
+        assert_eq!(
+            parse_key_list(" LCtrl + LShift , P "),
+            vec!["LCtrl", "LShift", "P"]
         );
     }
 

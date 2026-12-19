@@ -467,6 +467,7 @@ export component AppWindow inherits Window {
 
     // Live daemon status (from IPC)
     in-out property <bool> daemon-online: false;
+    in-out property <bool> daemon-starting: false;
     in-out property <bool> daemon-paused: false;
     in-out property <string> daemon-state-text: "Offline";
     in-out property <string> telemetry-state: "Daemon not running";
@@ -513,6 +514,7 @@ export component AppWindow inherits Window {
 
     // Callbacks
     callback import-ahk();
+    callback start-daemon();
     callback toggle-pause();
     callback reload-daemon();
     callback open-config();
@@ -897,47 +899,58 @@ export component AppWindow inherits Window {
                     border-color: #262930;
                     border-radius: 6px;
 
-                    HorizontalLayout {
+                    VerticalLayout {
                         padding: 10px;
-                        spacing: 8px;
+                        spacing: 6px;
 
-                        DarkInput {
-                            horizontal-stretch: 1;
-                            text <=> root.rm-from;
-                            placeholder: "From (e.g. CapsLock)";
-                            mono: true;
-                            accepted => { root.add-remap(); }
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            DarkInput {
+                                horizontal-stretch: 1;
+                                text <=> root.rm-from;
+                                placeholder: "Key (e.g. CapsLock)";
+                                mono: true;
+                                accepted => { root.add-remap(); }
+                            }
+
+                            DarkInput {
+                                horizontal-stretch: 1;
+                                text <=> root.rm-to;
+                                placeholder: "Tap (e.g. Esc)";
+                                mono: true;
+                                accepted => { root.add-remap(); }
+                            }
+
+                            DarkInput {
+                                horizontal-stretch: 1;
+                                text <=> root.rm-hold;
+                                placeholder: "Hold (e.g. LCtrl)";
+                                mono: true;
+                                accepted => { root.add-remap(); }
+                            }
+
+                            DarkInput {
+                                preferred-width: 82px;
+                                min-width: 72px;
+                                horizontal-stretch: 0;
+                                text <=> root.rm-timeout;
+                                placeholder: "180 ms";
+                                mono: true;
+                                accepted => { root.add-remap(); }
+                            }
+
+                            AccentButton {
+                                label: "Add";
+                                clicked => { root.add-remap(); }
+                            }
                         }
 
-                        DarkInput {
-                            horizontal-stretch: 1;
-                            text <=> root.rm-to;
-                            placeholder: "To (e.g. Esc)";
-                            mono: true;
-                            accepted => { root.add-remap(); }
-                        }
-
-                        DarkInput {
-                            horizontal-stretch: 1;
-                            text <=> root.rm-hold;
-                            placeholder: "Hold (optional)";
-                            mono: true;
-                            accepted => { root.add-remap(); }
-                        }
-
-                        DarkInput {
-                            preferred-width: 82px;
-                            min-width: 72px;
-                            horizontal-stretch: 0;
-                            text <=> root.rm-timeout;
-                            placeholder: "180 ms";
-                            mono: true;
-                            accepted => { root.add-remap(); }
-                        }
-
-                        AccentButton {
-                            label: "Add";
-                            clicked => { root.add-remap(); }
+                        Text {
+                            text: "Single physical keys and tap-hold only. Use the Hotkeys tab for key combos.";
+                            color: #8b919d;
+                            font-size: 11px;
+                            overflow: elide;
                         }
                     }
                 }
@@ -1067,7 +1080,7 @@ export component AppWindow inherits Window {
                             DarkInput {
                                 horizontal-stretch: 1;
                                 text <=> root.hk-keys;
-                                placeholder: "Keys (e.g. LAlt, 1)";
+                                placeholder: "Combo (e.g. LCtrl+Alt+T)";
                                 mono: true;
                                 accepted => { root.add-hotkey(); }
                             }
@@ -1136,6 +1149,13 @@ export component AppWindow inherits Window {
                                 label: "Add";
                                 clicked => { root.add-hotkey(); }
                             }
+                        }
+
+                        Text {
+                            text: "Modifiers: LCtrl, LAlt, LShift, LSuper (join keys with + or ,)";
+                            color: #8b919d;
+                            font-size: 11px;
+                            overflow: elide;
                         }
                     }
                 }
@@ -1401,7 +1421,7 @@ export component AppWindow inherits Window {
                         height: 8px;
                         y: (parent.height - self.height) / 2;
                         border-radius: 4px;
-                        background: !root.daemon-online ? #6b7280 : (root.daemon-paused ? #d4a04a : #4ea86d);
+                        background: !root.daemon-online ? (root.daemon-starting ? #6ea8fe : #6b7280) : (root.daemon-paused ? #d4a04a : #4ea86d);
                     }
 
                     Text {
@@ -1410,6 +1430,45 @@ export component AppWindow inherits Window {
                         font-size: 11px;
                         font-weight: 500;
                         vertical-alignment: center;
+                    }
+                }
+
+                // Manual Start Daemon button when offline
+                if !root.daemon-online: Rectangle {
+                    horizontal-stretch: 0;
+                    height: 22px;
+                    y: (parent.height - self.height) / 2;
+                    background: root.daemon-starting ? #16181c : (start-daemon-ta.pressed ? #262930 : (start-daemon-ta.has-hover ? #20232a : #121316));
+                    border-width: 1px;
+                    border-color: root.daemon-starting ? #262930 : #353945;
+                    border-radius: 4px;
+
+                    start-daemon-ta := TouchArea {
+                        enabled: !root.daemon-starting;
+                        mouse-cursor: root.daemon-starting ? default : pointer;
+                        clicked => { root.start-daemon(); }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 7px;
+                        padding-right: 8px;
+                        spacing: 5px;
+                        alignment: center;
+
+                        PlayIcon {
+                            width: 10px;
+                            height: 10px;
+                            icon-color: root.daemon-starting ? #8b919d : #6ea8fe;
+                            y: (parent.height - self.height) / 2;
+                        }
+
+                        Text {
+                            text: root.daemon-starting ? "Starting..." : "Start Daemon";
+                            color: root.daemon-starting ? #8b919d : #e4e6eb;
+                            font-size: 11px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
                     }
                 }
 

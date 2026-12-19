@@ -258,6 +258,22 @@ impl InputSink for UinputWriter {
         dev.emit(&raw)
             .map_err(|e| InputError::Backend(format!("failed to release stuck virtual keys: {e}")))
     }
+
+    fn pressed_modifiers(&self) -> Vec<KeyCode> {
+        let mut mods: Vec<KeyCode> = self
+            .pressed_raw_keys
+            .lock()
+            .iter()
+            .filter_map(|&raw| KeyCode::from_evdev_code(raw))
+            .filter(|k| k.is_modifier())
+            .collect();
+        mods.sort();
+        mods
+    }
+
+    fn is_key_pressed(&self, code: KeyCode) -> bool {
+        self.pressed_raw_keys.lock().contains(&code.to_evdev_code())
+    }
 }
 
 impl Drop for UinputWriter {

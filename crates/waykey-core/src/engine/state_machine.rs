@@ -3,7 +3,8 @@ use crate::engine::hotkey::{HotkeyMatcher, HotkeyOutcome};
 use crate::engine::hotstring::{HotstringEngine, HotstringExpansion};
 use crate::engine::kill_switch::KillSwitchDetector;
 use crate::engine::remapper::Remapper;
-use crate::event::InputEvent;
+use crate::event::{InputEvent, KeyState};
+use crate::keycodes::KeyCode;
 use crate::window::ActiveWindow;
 use std::time::Instant;
 
@@ -30,6 +31,10 @@ pub struct StateMachine {
     hotstrings: HotstringEngine,
     active_window: ActiveWindow,
     paused: bool,
+    /// Word-boundary trigger key (e.g. `Space` or `Enter`) whose `KeyState::Repeat` events
+    /// are suppressed until the key is released so holding Spacebar slightly too long does not
+    /// interleave with the queued/running hotstring expansion.
+    suppressed_hotstring_repeat_key: Option<KeyCode>,
 }
 
 impl StateMachine {
@@ -49,6 +54,7 @@ impl StateMachine {
             hotstrings,
             active_window: ActiveWindow::default(),
             paused: false,
+            suppressed_hotstring_repeat_key: None,
         }
     }
 
@@ -64,6 +70,7 @@ impl StateMachine {
             self.remapper.reset();
             self.hotkeys.reset();
             self.hotstrings.clear_buffer();
+            self.suppressed_hotstring_repeat_key = None;
         }
     }
 
@@ -78,12 +85,23 @@ impl StateMachine {
         self.hotstrings.clear_buffer();
     }
 
+    /// Update the active XKB keyboard layout dynamically (e.g. from KDE D-Bus `layoutChanged`).
+    pub fn set_keyboard_layout(&mut self, layout: &str, variant: &str) {
+        self.hotstrings.set_layout(layout, variant);
+    }
+
+    /// Returns `true` if the active XKB keyboard layout is plain US QWERTY.
+    pub fn is_us_qwerty(&self) -> bool {
+        self.hotstrings.is_us_qwerty()
+    }
+
     /// Hot-reload compiled configuration without resetting physical kill-switch tracking.
     pub fn reload_config(&mut self, config: CompiledConfig) {
         self.kill_switch = KillSwitchDetector::new(Some(config.kill_switch));
         self.remapper.set_rules(config.remaps);
         self.hotkeys.set_hotkeys(config.hotkeys);
         self.hotstrings.set_rules(config.hotstrings);
+        self.suppressed_hotstring_repeat_key = None;
     }
 
     /// Returns the next timer deadline needed for pending tap-hold keys.
@@ -143,8 +161,24 @@ impl StateMachine {
         for ev in events {
             match self.hotkeys.process_event(ev, &self.active_window.app_id) {
                 HotkeyOutcome::PassThrough(out_ev) => {
+                    if let InputEvent::Key { code, state } = out_ev {
+                        if self.suppressed_hotstring_repeat_key == Some(code) {
+                            match state {
+                                KeyState::Repeat => continue,
+                                KeyState::Released | KeyState::Pressed => {
+                                    self.suppressed_hotstring_repeat_key = None;
+                                }
+                            }
+                        }
+                    }
+
                     emit.push(out_ev);
                     if let Some(expansion) = self.hotstrings.process_event(out_ev) {
+                        if self.hotstrings.last_match_was_word_boundary() {
+                            if let InputEvent::Key { code, .. } = out_ev {
+                                self.suppressed_hotstring_repeat_key = Some(code);
+                            }
+                        }
                         hotstrings.push(expansion);
                     }
                 }
@@ -152,12 +186,10 @@ impl StateMachine {
                 HotkeyOutcome::Triggered {
                     actions,
                     lua,
-                    forward_event,
+                    emit_events,
                 } => {
                     self.hotstrings.clear_buffer();
-                    if let Some(out_ev) = forward_event {
-                        emit.push(out_ev);
-                    }
+                    emit.extend(emit_events);
                     if !actions.is_empty() {
                         macros.push(actions);
                     }

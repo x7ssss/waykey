@@ -60,7 +60,9 @@ pub fn fetch_status(socket_path: &Path) -> Result<DaemonStatus, IpcError> {
     match send_ipc(socket_path, &IpcRequest::Status)? {
         IpcResponse::Status { data } => Ok(data),
         IpcResponse::Error { message } => Err(IpcError::Daemon(message)),
-        other => Err(IpcError::Protocol(format!("unexpected response: {other:?}"))),
+        other => Err(IpcError::Protocol(format!(
+            "unexpected response: {other:?}"
+        ))),
     }
 }
 
@@ -83,7 +85,9 @@ fn send_simple(socket_path: &Path, request: &IpcRequest) -> Result<String, IpcEr
     match send_ipc(socket_path, request)? {
         IpcResponse::Ok { message } => Ok(message),
         IpcResponse::Error { message } => Err(IpcError::Daemon(message)),
-        other => Err(IpcError::Protocol(format!("unexpected response: {other:?}"))),
+        other => Err(IpcError::Protocol(format!(
+            "unexpected response: {other:?}"
+        ))),
     }
 }
 

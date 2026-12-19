@@ -6,7 +6,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use thiserror::Error;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 
 /// Errors returned by input sources and sinks.
 #[derive(Debug, Error)]
@@ -48,6 +49,147 @@ pub trait InputSink: Send + Sync {
 
     /// Release all currently depressed virtual keys so no modifier remains stuck on exit.
     fn release_all_keys(&self) -> Result<(), InputError>;
+
+    /// Return currently depressed modifier keys tracked by this sink (sorted for determinism).
+    ///
+    /// Used by the text injector to temporarily release interfering physical modifiers
+    /// (Shift/Alt/Super) before emitting a clipboard paste chord (`Ctrl+V` / `Ctrl+Shift+V`).
+    fn pressed_modifiers(&self) -> Vec<KeyCode> {
+        Vec::new()
+    }
+
+    /// Return `true` if `code` is currently marked as pressed on this virtual sink.
+    ///
+    /// Used by the direct text injector to release a physically held trigger key (such as
+    /// `Space` held slightly too long after triggering `:btw `) before emitting a synthetic
+    /// press of that same key, preventing Linux `uinput` from dropping duplicate `value == 1`.
+    fn is_key_pressed(&self, _code: KeyCode) -> bool {
+        false
+    }
+}
+
+enum SinkCommand {
+    Emit(InputEvent),
+    EmitBatch(Vec<InputEvent>),
+    ReleaseAllKeys,
+    Flush(oneshot::Sender<()>),
+}
+
+/// Single-writer serialized async queue wrapping any [`InputSink`].
+///
+/// Guarantees that every event and atomic batch from physical passthrough, macros,
+/// hotstrings, and Lua scripts is written to the underlying `uinput` sink in strict FIFO
+/// order from a single consumer task without interleaving.
+pub struct SerializedInputSink {
+    tx: mpsc::UnboundedSender<SinkCommand>,
+    pressed_keys: Arc<Mutex<HashSet<KeyCode>>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl SerializedInputSink {
+    /// Wrap `inner` in a serialized async writer queue.
+    pub fn new(inner: Arc<dyn InputSink>) -> Self {
+        let (tx, mut rx) = mpsc::unbounded_channel::<SinkCommand>();
+        let worker = tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    SinkCommand::Emit(ev) => {
+                        let _ = inner.emit(ev);
+                    }
+                    SinkCommand::EmitBatch(batch) => {
+                        let _ = inner.emit_batch(&batch);
+                    }
+                    SinkCommand::ReleaseAllKeys => {
+                        let _ = inner.release_all_keys();
+                    }
+                    SinkCommand::Flush(done) => {
+                        let _ = done.send(());
+                    }
+                }
+            }
+        });
+        Self {
+            tx,
+            pressed_keys: Arc::new(Mutex::new(HashSet::new())),
+            worker: Mutex::new(Some(worker)),
+        }
+    }
+
+    /// Wait until all previously queued events have been written to the underlying sink.
+    pub async fn flush(&self) {
+        let (done_tx, done_rx) = oneshot::channel();
+        if self.tx.send(SinkCommand::Flush(done_tx)).is_ok() {
+            let _ = done_rx.await;
+        }
+    }
+
+    /// Flush all queued events and stop the writer worker task cleanly.
+    pub async fn shutdown(&self) {
+        self.flush().await;
+        let handle = self.worker.lock().take();
+        if let Some(handle) = handle {
+            handle.abort();
+            let _ = handle.await;
+        }
+    }
+
+    fn track_key(&self, event: InputEvent) {
+        if let InputEvent::Key { code, state } = event {
+            let mut pressed = self.pressed_keys.lock();
+            match state {
+                KeyState::Pressed | KeyState::Repeat => {
+                    pressed.insert(code);
+                }
+                KeyState::Released => {
+                    pressed.remove(&code);
+                }
+            }
+        }
+    }
+}
+
+impl InputSink for SerializedInputSink {
+    fn emit(&self, event: InputEvent) -> Result<(), InputError> {
+        self.track_key(event);
+        self.tx
+            .send(SinkCommand::Emit(event))
+            .map_err(|_| InputError::Closed)
+    }
+
+    fn emit_batch(&self, events: &[InputEvent]) -> Result<(), InputError> {
+        if events.is_empty() {
+            return Ok(());
+        }
+        for &ev in events {
+            self.track_key(ev);
+        }
+        self.tx
+            .send(SinkCommand::EmitBatch(events.to_vec()))
+            .map_err(|_| InputError::Closed)
+    }
+
+    fn release_all_keys(&self) -> Result<(), InputError> {
+        self.pressed_keys.lock().clear();
+        self.tx
+            .send(SinkCommand::ReleaseAllKeys)
+            .map_err(|_| InputError::Closed)
+    }
+
+    fn pressed_modifiers(&self) -> Vec<KeyCode> {
+        let mut mods: Vec<KeyCode> = self
+            .pressed_keys
+            .lock()
+            .iter()
+            .copied()
+            .filter(|k| k.is_modifier())
+            .collect();
+        mods.sort();
+        mods
+    }
+
+    fn is_key_pressed(&self, code: KeyCode) -> bool {
+        self.pressed_keys.lock().contains(&code)
+    }
 }
 
 /// In-memory [`InputSource`] backed by a Tokio channel for deterministic, rootless tests.
@@ -155,5 +297,21 @@ impl InputSink for MockInputSink {
             recorded.push(InputEvent::Sync);
         }
         Ok(())
+    }
+
+    fn pressed_modifiers(&self) -> Vec<KeyCode> {
+        let mut mods: Vec<KeyCode> = self
+            .pressed_keys
+            .lock()
+            .iter()
+            .copied()
+            .filter(|k| k.is_modifier())
+            .collect();
+        mods.sort();
+        mods
+    }
+
+    fn is_key_pressed(&self, code: KeyCode) -> bool {
+        self.pressed_keys.lock().contains(&code)
     }
 }

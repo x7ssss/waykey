@@ -5,6 +5,47 @@ use xkbcommon::xkb;
 /// XKB keycodes on Linux are always `evdev_code + 8`.
 const EVDEV_TO_XKB_OFFSET: u32 = 8;
 
+/// Active XKB keyboard layout + optional variant (e.g. `("us", "")`, `("bg", "phonetic")`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyboardLayout {
+    pub layout: String,
+    pub variant: String,
+}
+
+impl Default for KeyboardLayout {
+    fn default() -> Self {
+        Self {
+            layout: "us".to_string(),
+            variant: String::new(),
+        }
+    }
+}
+
+impl KeyboardLayout {
+    /// Construct a normalized [`KeyboardLayout`] (empty layout defaults to `"us"`).
+    pub fn new(layout: impl Into<String>, variant: impl Into<String>) -> Self {
+        let raw_layout = layout.into();
+        let trimmed_layout = raw_layout.trim();
+        Self {
+            layout: if trimmed_layout.is_empty() {
+                "us".to_string()
+            } else {
+                trimmed_layout.to_string()
+            },
+            variant: variant.into().trim().to_string(),
+        }
+    }
+
+    /// Returns `true` only for plain US QWERTY (`layout == "us"` and variant empty or `"basic"`).
+    ///
+    /// Layouts with different scancode mappings or dead keys (`"bg"`, `"de"`, `"us"+"dvorak"`,
+    /// `"us"+"intl"`, etc.) return `false` so hotstrings safely fall back to clipboard injection.
+    pub fn is_us_qwerty(&self) -> bool {
+        self.layout.eq_ignore_ascii_case("us")
+            && (self.variant.is_empty() || self.variant.eq_ignore_ascii_case("basic"))
+    }
+}
+
 /// Wrapper around `xkbcommon::xkb::State` that is `Send` because ownership is strictly
 /// exclusive (`&mut self`) and never shared concurrently across threads.
 struct OwnedXkbState {
@@ -134,6 +175,35 @@ impl XkbTracker {
     /// Returns the configured layout name.
     pub fn layout(&self) -> &str {
         &self.layout
+    }
+
+    /// Returns the configured layout variant name.
+    pub fn variant(&self) -> &str {
+        &self.variant
+    }
+
+    /// Returns the active [`KeyboardLayout`].
+    pub fn keyboard_layout(&self) -> KeyboardLayout {
+        KeyboardLayout::new(&self.layout, &self.variant)
+    }
+
+    /// Returns `true` if the active layout is plain US QWERTY.
+    pub fn is_us_qwerty(&self) -> bool {
+        self.keyboard_layout().is_us_qwerty()
+    }
+
+    /// Switch the active XKB keymap dynamically (e.g. when KDE Plasma emits `layoutChanged`).
+    pub fn set_layout(&mut self, layout: &str, variant: &str) {
+        let normalized = KeyboardLayout::new(layout, variant);
+        if self.layout == normalized.layout && self.variant == normalized.variant {
+            return;
+        }
+        self.layout = normalized.layout;
+        self.variant = normalized.variant;
+        self.backend = match OwnedXkbState::new(&self.layout, &self.variant) {
+            Some(xkb_state) => TrackerBackend::Xkb(xkb_state),
+            None => TrackerBackend::Fallback(FallbackUsState::default()),
+        };
     }
 
     /// Feed a key event into the layout state tracker and return any produced UTF-8 text.
@@ -288,53 +358,335 @@ pub fn ascii_char_to_key(ch: char) -> Option<(KeyCode, bool)> {
 fn fallback_keycode_to_char(code: KeyCode, shift: bool, caps: bool) -> Option<char> {
     let upper = shift ^ caps;
     let ch = match code {
-        KeyCode::A => if upper { 'A' } else { 'a' },
-        KeyCode::B => if upper { 'B' } else { 'b' },
-        KeyCode::C => if upper { 'C' } else { 'c' },
-        KeyCode::D => if upper { 'D' } else { 'd' },
-        KeyCode::E => if upper { 'E' } else { 'e' },
-        KeyCode::F => if upper { 'F' } else { 'f' },
-        KeyCode::G => if upper { 'G' } else { 'g' },
-        KeyCode::H => if upper { 'H' } else { 'h' },
-        KeyCode::I => if upper { 'I' } else { 'i' },
-        KeyCode::J => if upper { 'J' } else { 'j' },
-        KeyCode::K => if upper { 'K' } else { 'k' },
-        KeyCode::L => if upper { 'L' } else { 'l' },
-        KeyCode::M => if upper { 'M' } else { 'm' },
-        KeyCode::N => if upper { 'N' } else { 'n' },
-        KeyCode::O => if upper { 'O' } else { 'o' },
-        KeyCode::P => if upper { 'P' } else { 'p' },
-        KeyCode::Q => if upper { 'Q' } else { 'q' },
-        KeyCode::R => if upper { 'R' } else { 'r' },
-        KeyCode::S => if upper { 'S' } else { 's' },
-        KeyCode::T => if upper { 'T' } else { 't' },
-        KeyCode::U => if upper { 'U' } else { 'u' },
-        KeyCode::V => if upper { 'V' } else { 'v' },
-        KeyCode::W => if upper { 'W' } else { 'w' },
-        KeyCode::X => if upper { 'X' } else { 'x' },
-        KeyCode::Y => if upper { 'Y' } else { 'y' },
-        KeyCode::Z => if upper { 'Z' } else { 'z' },
-        KeyCode::Num1 => if shift { '!' } else { '1' },
-        KeyCode::Num2 => if shift { '@' } else { '2' },
-        KeyCode::Num3 => if shift { '#' } else { '3' },
-        KeyCode::Num4 => if shift { '$' } else { '4' },
-        KeyCode::Num5 => if shift { '%' } else { '5' },
-        KeyCode::Num6 => if shift { '^' } else { '6' },
-        KeyCode::Num7 => if shift { '&' } else { '7' },
-        KeyCode::Num8 => if shift { '*' } else { '8' },
-        KeyCode::Num9 => if shift { '(' } else { '9' },
-        KeyCode::Num0 => if shift { ')' } else { '0' },
-        KeyCode::Minus => if shift { '_' } else { '-' },
-        KeyCode::Equal => if shift { '+' } else { '=' },
-        KeyCode::LeftBrace => if shift { '{' } else { '[' },
-        KeyCode::RightBrace => if shift { '}' } else { ']' },
-        KeyCode::Backslash => if shift { '|' } else { '\\' },
-        KeyCode::Semicolon => if shift { ':' } else { ';' },
-        KeyCode::Apostrophe => if shift { '"' } else { '\'' },
-        KeyCode::Grave => if shift { '~' } else { '`' },
-        KeyCode::Comma => if shift { '<' } else { ',' },
-        KeyCode::Dot => if shift { '>' } else { '.' },
-        KeyCode::Slash => if shift { '?' } else { '/' },
+        KeyCode::A => {
+            if upper {
+                'A'
+            } else {
+                'a'
+            }
+        }
+        KeyCode::B => {
+            if upper {
+                'B'
+            } else {
+                'b'
+            }
+        }
+        KeyCode::C => {
+            if upper {
+                'C'
+            } else {
+                'c'
+            }
+        }
+        KeyCode::D => {
+            if upper {
+                'D'
+            } else {
+                'd'
+            }
+        }
+        KeyCode::E => {
+            if upper {
+                'E'
+            } else {
+                'e'
+            }
+        }
+        KeyCode::F => {
+            if upper {
+                'F'
+            } else {
+                'f'
+            }
+        }
+        KeyCode::G => {
+            if upper {
+                'G'
+            } else {
+                'g'
+            }
+        }
+        KeyCode::H => {
+            if upper {
+                'H'
+            } else {
+                'h'
+            }
+        }
+        KeyCode::I => {
+            if upper {
+                'I'
+            } else {
+                'i'
+            }
+        }
+        KeyCode::J => {
+            if upper {
+                'J'
+            } else {
+                'j'
+            }
+        }
+        KeyCode::K => {
+            if upper {
+                'K'
+            } else {
+                'k'
+            }
+        }
+        KeyCode::L => {
+            if upper {
+                'L'
+            } else {
+                'l'
+            }
+        }
+        KeyCode::M => {
+            if upper {
+                'M'
+            } else {
+                'm'
+            }
+        }
+        KeyCode::N => {
+            if upper {
+                'N'
+            } else {
+                'n'
+            }
+        }
+        KeyCode::O => {
+            if upper {
+                'O'
+            } else {
+                'o'
+            }
+        }
+        KeyCode::P => {
+            if upper {
+                'P'
+            } else {
+                'p'
+            }
+        }
+        KeyCode::Q => {
+            if upper {
+                'Q'
+            } else {
+                'q'
+            }
+        }
+        KeyCode::R => {
+            if upper {
+                'R'
+            } else {
+                'r'
+            }
+        }
+        KeyCode::S => {
+            if upper {
+                'S'
+            } else {
+                's'
+            }
+        }
+        KeyCode::T => {
+            if upper {
+                'T'
+            } else {
+                't'
+            }
+        }
+        KeyCode::U => {
+            if upper {
+                'U'
+            } else {
+                'u'
+            }
+        }
+        KeyCode::V => {
+            if upper {
+                'V'
+            } else {
+                'v'
+            }
+        }
+        KeyCode::W => {
+            if upper {
+                'W'
+            } else {
+                'w'
+            }
+        }
+        KeyCode::X => {
+            if upper {
+                'X'
+            } else {
+                'x'
+            }
+        }
+        KeyCode::Y => {
+            if upper {
+                'Y'
+            } else {
+                'y'
+            }
+        }
+        KeyCode::Z => {
+            if upper {
+                'Z'
+            } else {
+                'z'
+            }
+        }
+        KeyCode::Num1 => {
+            if shift {
+                '!'
+            } else {
+                '1'
+            }
+        }
+        KeyCode::Num2 => {
+            if shift {
+                '@'
+            } else {
+                '2'
+            }
+        }
+        KeyCode::Num3 => {
+            if shift {
+                '#'
+            } else {
+                '3'
+            }
+        }
+        KeyCode::Num4 => {
+            if shift {
+                '$'
+            } else {
+                '4'
+            }
+        }
+        KeyCode::Num5 => {
+            if shift {
+                '%'
+            } else {
+                '5'
+            }
+        }
+        KeyCode::Num6 => {
+            if shift {
+                '^'
+            } else {
+                '6'
+            }
+        }
+        KeyCode::Num7 => {
+            if shift {
+                '&'
+            } else {
+                '7'
+            }
+        }
+        KeyCode::Num8 => {
+            if shift {
+                '*'
+            } else {
+                '8'
+            }
+        }
+        KeyCode::Num9 => {
+            if shift {
+                '('
+            } else {
+                '9'
+            }
+        }
+        KeyCode::Num0 => {
+            if shift {
+                ')'
+            } else {
+                '0'
+            }
+        }
+        KeyCode::Minus => {
+            if shift {
+                '_'
+            } else {
+                '-'
+            }
+        }
+        KeyCode::Equal => {
+            if shift {
+                '+'
+            } else {
+                '='
+            }
+        }
+        KeyCode::LeftBrace => {
+            if shift {
+                '{'
+            } else {
+                '['
+            }
+        }
+        KeyCode::RightBrace => {
+            if shift {
+                '}'
+            } else {
+                ']'
+            }
+        }
+        KeyCode::Backslash => {
+            if shift {
+                '|'
+            } else {
+                '\\'
+            }
+        }
+        KeyCode::Semicolon => {
+            if shift {
+                ':'
+            } else {
+                ';'
+            }
+        }
+        KeyCode::Apostrophe => {
+            if shift {
+                '"'
+            } else {
+                '\''
+            }
+        }
+        KeyCode::Grave => {
+            if shift {
+                '~'
+            } else {
+                '`'
+            }
+        }
+        KeyCode::Comma => {
+            if shift {
+                '<'
+            } else {
+                ','
+            }
+        }
+        KeyCode::Dot => {
+            if shift {
+                '>'
+            } else {
+                '.'
+            }
+        }
+        KeyCode::Slash => {
+            if shift {
+                '?'
+            } else {
+                '/'
+            }
+        }
         KeyCode::Space => ' ',
         KeyCode::Tab => '\t',
         KeyCode::Enter => '\n',

@@ -6,11 +6,13 @@ use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
-use waykey_core::engine::{play_hotstring_expansion, play_macro};
+use waykey_core::config::{CompiledLuaCall, CompiledMacroAction};
+use waykey_core::engine::{play_hotstring_expansion_with_layout, play_macro_with_layout};
 use waykey_core::{
-    ActiveWindow, ClipboardBackend, CompiledConfig, DaemonStatus, EngineOutput, InputEvent,
-    InputSink, InputSource, IpcRequest, IpcResponse, KeyInspectEvent, LuaContext, LuaRuntime,
-    SharedActiveWindow, StateMachine, XkbTracker,
+    ActiveWindow, ClipboardBackend, CompiledConfig, DaemonStatus, EngineOutput, HotstringExpansion,
+    InjectMode, InputEvent, InputSink, InputSource, IpcRequest, IpcResponse, KeyInspectEvent,
+    KeyboardLayout, LuaContext, LuaRuntime, SerializedInputSink, SharedActiveWindow, StateMachine,
+    XkbTracker,
 };
 
 /// Exit reason returned by [`run_daemon_loop`].
@@ -26,6 +28,7 @@ pub struct DaemonRuntimeHandles {
     pub config_path: Option<PathBuf>,
     pub window_backend_name: String,
     pub window_change_rx: Option<mpsc::UnboundedReceiver<ActiveWindow>>,
+    pub layout_change_rx: Option<mpsc::UnboundedReceiver<KeyboardLayout>>,
     pub control_rx: Option<mpsc::UnboundedReceiver<ControlMessage>>,
     pub inspect_tx: Option<broadcast::Sender<KeyInspectEvent>>,
     pub paused_tx: Option<watch::Sender<bool>>,
@@ -37,11 +40,31 @@ impl Default for DaemonRuntimeHandles {
             config_path: None,
             window_backend_name: "fallback".to_string(),
             window_change_rx: None,
+            layout_change_rx: None,
             control_rx: None,
             inspect_tx: None,
             paused_tx: None,
         }
     }
+}
+
+/// Unit of synthetic input work executed strictly one-at-a-time by the serialized injection worker.
+enum SyntheticJob {
+    Macro {
+        actions: Vec<CompiledMacroAction>,
+        active_window: ActiveWindow,
+        default_inject_mode: InjectMode,
+        is_us_qwerty: bool,
+    },
+    Lua {
+        call: CompiledLuaCall,
+        default_inject_mode: InjectMode,
+    },
+    Hotstring {
+        expansion: HotstringExpansion,
+        active_window: ActiveWindow,
+        is_us_qwerty: bool,
+    },
 }
 
 /// Core async event loop connecting any [`InputSource`] to any [`InputSink`] through [`StateMachine`].
@@ -64,15 +87,97 @@ where
     let mut hotstrings_count = config.hotstrings.len();
     let mut hotkeys_count = config.hotkeys.len();
 
-    let mut inspect_xkb = XkbTracker::new(
-        config.xkb_layout.as_deref(),
-        config.xkb_variant.as_deref(),
-    );
+    let mut inspect_xkb =
+        XkbTracker::new(config.xkb_layout.as_deref(), config.xkb_variant.as_deref());
 
     let mut engine = StateMachine::new(config);
     engine.set_active_window(active_window.read().clone());
     let task_cancel = cancel.child_token();
+
+    // Wrap the underlying uinput/mock sink in a single-writer serialized async queue so
+    // physical passthrough and synthetic injections never interleave on the wire.
+    let serialized_sink = Arc::new(SerializedInputSink::new(Arc::clone(&sink)));
+    let sink_handle: Arc<dyn InputSink> = serialized_sink.clone();
+
+    // Route ALL synthetic injections (hotstrings, macros, Lua actions) through a single
+    // serialized FIFO worker task so concurrent expansions cannot interleave with each other.
+    let (job_tx, mut job_rx) = mpsc::unbounded_channel::<SyntheticJob>();
     let mut bg_tasks: JoinSet<()> = JoinSet::new();
+    {
+        let worker_sink = Arc::clone(&sink_handle);
+        let worker_clip = Arc::clone(&clipboard);
+        let worker_win = Arc::clone(&active_window);
+        let worker_cancel = task_cancel.clone();
+        bg_tasks.spawn(async move {
+            while let Some(job) = job_rx.recv().await {
+                if worker_cancel.is_cancelled() {
+                    break;
+                }
+                match job {
+                    SyntheticJob::Macro {
+                        actions,
+                        active_window,
+                        default_inject_mode,
+                        is_us_qwerty,
+                    } => {
+                        if let Err(err) = play_macro_with_layout(
+                            actions,
+                            Arc::clone(&worker_sink),
+                            Arc::clone(&worker_clip),
+                            active_window,
+                            default_inject_mode,
+                            is_us_qwerty,
+                            worker_cancel.clone(),
+                        )
+                        .await
+                        {
+                            warn!(error = %err, "macro playback failed");
+                        }
+                    }
+                    SyntheticJob::Lua {
+                        call,
+                        default_inject_mode,
+                    } => {
+                        let ctx = LuaContext {
+                            sink: Arc::clone(&worker_sink),
+                            clipboard: Arc::clone(&worker_clip),
+                            active_window: Arc::clone(&worker_win),
+                            default_inject_mode,
+                            cancel: worker_cancel.clone(),
+                        };
+                        if let Err(err) =
+                            LuaRuntime::execute_file(&call.path, &call.func, ctx).await
+                        {
+                            warn!(
+                                path = %call.path.display(),
+                                func = %call.func,
+                                error = %err,
+                                "Lua hotkey script execution failed"
+                            );
+                        }
+                    }
+                    SyntheticJob::Hotstring {
+                        expansion,
+                        active_window,
+                        is_us_qwerty,
+                    } => {
+                        if let Err(err) = play_hotstring_expansion_with_layout(
+                            expansion,
+                            Arc::clone(&worker_sink),
+                            Arc::clone(&worker_clip),
+                            active_window,
+                            is_us_qwerty,
+                            worker_cancel.clone(),
+                        )
+                        .await
+                        {
+                            warn!(error = %err, "hotstring expansion failed");
+                        }
+                    }
+                }
+            }
+        });
+    }
 
     let exit_reason = loop {
         let next_deadline = engine.next_deadline();
@@ -83,6 +188,10 @@ where
             }
             Some(win) = recv_opt(&mut handles.window_change_rx) => {
                 engine.set_active_window(win);
+            }
+            Some(layout) = recv_opt(&mut handles.layout_change_rx) => {
+                engine.set_keyboard_layout(&layout.layout, &layout.variant);
+                inspect_xkb.set_layout(&layout.layout, &layout.variant);
             }
             Some(ctrl) = recv_opt(&mut handles.control_rx) => {
                 let response = match ctrl.request {
@@ -174,13 +283,12 @@ where
                 let outcome = engine.poll_timeouts(Instant::now());
                 if dispatch_outcome(
                     outcome,
-                    &sink,
-                    &clipboard,
+                    &sink_handle,
                     &active_window,
                     default_inject_mode,
+                    engine.is_us_qwerty(),
                     &cancel,
-                    &task_cancel,
-                    &mut bg_tasks,
+                    &job_tx,
                 ) {
                     break DaemonExit::KillSwitch;
                 }
@@ -189,9 +297,6 @@ where
                 let Some(first_ev) = maybe_ev else {
                     break DaemonExit::InputClosed;
                 };
-
-                // Reap any completed background macro/hotstring/Lua tasks once per wakeup.
-                while bg_tasks.try_join_next().is_some() {}
 
                 // Drain the received event plus any additional queued events in exact order
                 // before returning to `tokio::select!` so fast typing bursts never stall.
@@ -217,13 +322,12 @@ where
                     let outcome = engine.process_event(ev, Instant::now());
                     if dispatch_outcome(
                         outcome,
-                        &sink,
-                        &clipboard,
+                        &sink_handle,
                         &active_window,
                         default_inject_mode,
+                        engine.is_us_qwerty(),
                         &cancel,
-                        &task_cancel,
-                        &mut bg_tasks,
+                        &job_tx,
                     ) {
                         kill_triggered = true;
                         break;
@@ -243,11 +347,14 @@ where
         }
     };
 
-    // Cancel and drain all running macro/hotstring/Lua tasks BEFORE releasing stuck virtual keys,
-    // guaranteeing no background task emits another key-down or holds onto `sink` after shutdown.
+    // Stop accepting new synthetic jobs, cancel and drain the serialized injection worker
+    // BEFORE flushing the serialized sink and releasing stuck virtual keys.
+    drop(job_tx);
     task_cancel.cancel();
     bg_tasks.abort_all();
     while bg_tasks.join_next().await.is_some() {}
+
+    serialized_sink.shutdown().await;
 
     if let Err(err) = sink.release_all_keys() {
         warn!(error = %err, "failed to release virtual keys during shutdown");
@@ -275,12 +382,11 @@ async fn sleep_opt(deadline: Option<Instant>) {
 fn dispatch_outcome(
     outcome: EngineOutput,
     sink: &Arc<dyn InputSink>,
-    clipboard: &Arc<dyn ClipboardBackend>,
     active_window: &SharedActiveWindow,
-    default_inject_mode: waykey_core::InjectMode,
+    default_inject_mode: InjectMode,
+    is_us_qwerty: bool,
     cancel: &CancellationToken,
-    task_cancel: &CancellationToken,
-    bg_tasks: &mut JoinSet<()>,
+    job_tx: &mpsc::UnboundedSender<SyntheticJob>,
 ) -> bool {
     match outcome {
         EngineOutput::KillSwitchTriggered => {
@@ -300,66 +406,33 @@ fn dispatch_outcome(
                 }
             }
 
+            let effective_lua_mode = if is_us_qwerty {
+                default_inject_mode
+            } else {
+                InjectMode::Clipboard
+            };
+
             for actions in macros {
-                let sink_clone = Arc::clone(sink);
-                let clip_clone = Arc::clone(clipboard);
-                let window_snapshot = active_window.read().clone();
-                let token_clone = task_cancel.clone();
-                bg_tasks.spawn(async move {
-                    if let Err(err) = play_macro(
-                        actions,
-                        sink_clone,
-                        clip_clone,
-                        window_snapshot,
-                        default_inject_mode,
-                        token_clone,
-                    )
-                    .await
-                    {
-                        warn!(error = %err, "macro playback failed");
-                    }
+                let _ = job_tx.send(SyntheticJob::Macro {
+                    actions,
+                    active_window: active_window.read().clone(),
+                    default_inject_mode,
+                    is_us_qwerty,
                 });
             }
 
-            for lua_call in lua_calls {
-                let ctx = LuaContext {
-                    sink: Arc::clone(sink),
-                    clipboard: Arc::clone(clipboard),
-                    active_window: Arc::clone(active_window),
-                    default_inject_mode,
-                    cancel: task_cancel.clone(),
-                };
-                bg_tasks.spawn(async move {
-                    if let Err(err) =
-                        LuaRuntime::execute_file(&lua_call.path, &lua_call.func, ctx).await
-                    {
-                        warn!(
-                            path = %lua_call.path.display(),
-                            func = %lua_call.func,
-                            error = %err,
-                            "Lua hotkey script execution failed"
-                        );
-                    }
+            for call in lua_calls {
+                let _ = job_tx.send(SyntheticJob::Lua {
+                    call,
+                    default_inject_mode: effective_lua_mode,
                 });
             }
 
             for expansion in hotstrings {
-                let sink_clone = Arc::clone(sink);
-                let clip_clone = Arc::clone(clipboard);
-                let window_snapshot = active_window.read().clone();
-                let token_clone = task_cancel.clone();
-                bg_tasks.spawn(async move {
-                    if let Err(err) = play_hotstring_expansion(
-                        expansion,
-                        sink_clone,
-                        clip_clone,
-                        window_snapshot,
-                        token_clone,
-                    )
-                    .await
-                    {
-                        warn!(error = %err, "hotstring expansion failed");
-                    }
+                let _ = job_tx.send(SyntheticJob::Hotstring {
+                    expansion,
+                    active_window: active_window.read().clone(),
+                    is_us_qwerty,
                 });
             }
 
@@ -435,7 +508,9 @@ actions = [
         let active_window = shared_active_window(ActiveWindow::default());
         let cancel = CancellationToken::new();
 
-        feeder.send(InputEvent::key_down(KeyCode::CapsLock)).unwrap();
+        feeder
+            .send(InputEvent::key_down(KeyCode::CapsLock))
+            .unwrap();
         feeder.send(InputEvent::key_up(KeyCode::CapsLock)).unwrap();
         feeder.send(InputEvent::key_down(KeyCode::LAlt)).unwrap();
         feeder.send(InputEvent::key_down(KeyCode::Num1)).unwrap();
@@ -490,7 +565,9 @@ immediate = true
         let cancel = CancellationToken::new();
 
         feeder.send(InputEvent::key_down(KeyCode::LShift)).unwrap();
-        feeder.send(InputEvent::key_down(KeyCode::Semicolon)).unwrap();
+        feeder
+            .send(InputEvent::key_down(KeyCode::Semicolon))
+            .unwrap();
         feeder.send(InputEvent::key_up(KeyCode::Semicolon)).unwrap();
         feeder.send(InputEvent::key_up(KeyCode::LShift)).unwrap();
         for k in [KeyCode::S, KeyCode::H, KeyCode::R, KeyCode::U, KeyCode::G] {
@@ -590,6 +667,7 @@ actions = [{ type = "send_keys", keys = ["F5"] }]
             config_path: None,
             window_backend_name: "mock".to_string(),
             window_change_rx: Some(win_change_rx),
+            layout_change_rx: None,
             control_rx: Some(ctrl_rx),
             inspect_tx: Some(inspect_tx),
             paused_tx: None,
@@ -713,6 +791,7 @@ to = "Esc"
             config_path: Some(cfg_path.clone()),
             window_backend_name: "mock".to_string(),
             window_change_rx: None,
+            layout_change_rx: None,
             control_rx: Some(ctrl_rx),
             inspect_tx: Some(inspect_tx),
             paused_tx: Some(paused_tx),
@@ -748,7 +827,9 @@ to = "Esc"
         }
 
         sink.clear();
-        feeder.send(InputEvent::key_down(KeyCode::CapsLock)).unwrap();
+        feeder
+            .send(InputEvent::key_down(KeyCode::CapsLock))
+            .unwrap();
         feeder.send(InputEvent::key_up(KeyCode::CapsLock)).unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(
@@ -786,14 +867,18 @@ lua_func = "broken"
         }
 
         sink.clear();
-        feeder.send(InputEvent::key_down(KeyCode::CapsLock)).unwrap();
+        feeder
+            .send(InputEvent::key_down(KeyCode::CapsLock))
+            .unwrap();
         feeder.send(InputEvent::key_up(KeyCode::CapsLock)).unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(
             sink.events().contains(&InputEvent::key_down(KeyCode::Esc)),
             "previous CapsLock -> Esc remap must remain active after invalid Lua reload"
         );
-        assert!(!sink.events().contains(&InputEvent::key_down(KeyCode::LCtrl)));
+        assert!(!sink
+            .events()
+            .contains(&InputEvent::key_down(KeyCode::LCtrl)));
 
         // 3. Write valid updated TOML (CapsLock -> LCtrl) -> reload succeeds and swaps live.
         std::fs::write(
@@ -807,16 +892,23 @@ to = "LCtrl"
         .unwrap();
         match send_ipc(&sock_path, &IpcRequest::Reload).await {
             IpcResponse::Ok { message } => {
-                assert!(message.contains("Reloaded"), "unexpected ok message: {message}");
+                assert!(
+                    message.contains("Reloaded"),
+                    "unexpected ok message: {message}"
+                );
             }
             other => panic!("expected Ok on valid reload, got {other:?}"),
         }
 
         sink.clear();
-        feeder.send(InputEvent::key_down(KeyCode::CapsLock)).unwrap();
+        feeder
+            .send(InputEvent::key_down(KeyCode::CapsLock))
+            .unwrap();
         feeder.send(InputEvent::key_up(KeyCode::CapsLock)).unwrap();
         tokio::time::sleep(Duration::from_millis(20)).await;
-        assert!(sink.events().contains(&InputEvent::key_down(KeyCode::LCtrl)));
+        assert!(sink
+            .events()
+            .contains(&InputEvent::key_down(KeyCode::LCtrl)));
         assert!(!sink.events().contains(&InputEvent::key_down(KeyCode::Esc)));
 
         // 4. Verify Pause/Resume IPC updates the watch channel used by the tray.
@@ -839,6 +931,150 @@ to = "LCtrl"
         let _ = std::fs::remove_file(&sock_path);
         let _ = std::fs::remove_file(&cfg_path);
         let _ = std::fs::remove_file(&bad_lua_path);
+    }
+
+    #[tokio::test]
+    async fn daemon_serialized_injection_queue_prevents_macro_interleaving() {
+        let cfg = CompiledConfig::from_toml_str(
+            r#"
+[[hotkeys]]
+keys = ["LCtrl", "1"]
+actions = [
+  { type = "send_keys", keys = ["A"] },
+  { type = "sleep_ms", ms = 35 },
+  { type = "send_keys", keys = ["B"] },
+]
+
+[[hotkeys]]
+keys = ["LCtrl", "2"]
+actions = [
+  { type = "send_keys", keys = ["C"] },
+  { type = "send_keys", keys = ["D"] },
+]
+"#,
+        )
+        .unwrap();
+
+        let (feeder, mut source) = MockInputSource::channel();
+        let sink = Arc::new(MockInputSink::new());
+        let clipboard = Arc::new(MockClipboard::default());
+        let active_window = shared_active_window(ActiveWindow::default());
+        let cancel = CancellationToken::new();
+
+        let task_sink = sink.clone();
+        let task_cancel = cancel.clone();
+        let handle = tokio::spawn(async move {
+            run_daemon_loop(
+                &mut source,
+                task_sink,
+                clipboard,
+                active_window,
+                cfg,
+                DaemonRuntimeHandles::default(),
+                task_cancel,
+            )
+            .await
+        });
+
+        // Fire Macro 1 (A, sleep 35ms, B) immediately followed by Macro 2 (C, D).
+        feeder.send(InputEvent::key_down(KeyCode::LCtrl)).unwrap();
+        feeder.send(InputEvent::key_down(KeyCode::Num1)).unwrap();
+        feeder.send(InputEvent::key_up(KeyCode::Num1)).unwrap();
+        feeder.send(InputEvent::key_down(KeyCode::Num2)).unwrap();
+        feeder.send(InputEvent::key_up(KeyCode::Num2)).unwrap();
+        feeder.send(InputEvent::key_up(KeyCode::LCtrl)).unwrap();
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(feeder);
+        assert_eq!(handle.await.unwrap(), DaemonExit::InputClosed);
+
+        let letter_downs: Vec<KeyCode> = sink
+            .events()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                InputEvent::Key {
+                    code,
+                    state: waykey_core::KeyState::Pressed,
+                } if matches!(code, KeyCode::A | KeyCode::B | KeyCode::C | KeyCode::D) => {
+                    Some(code)
+                }
+                _ => None,
+            })
+            .collect();
+
+        // Macro 1 (A, B) must finish completely before Macro 2 (C, D) starts — never A, C, D, B.
+        assert_eq!(
+            letter_downs,
+            vec![KeyCode::A, KeyCode::B, KeyCode::C, KeyCode::D]
+        );
+    }
+
+    #[tokio::test]
+    async fn daemon_dynamic_layout_change_channel_updates_hotstring_keymap() {
+        let cfg = CompiledConfig::from_toml_str(
+            r#"
+[[hotstrings]]
+trigger = ":btw"
+replace = "by the way"
+immediate = false
+"#,
+        )
+        .unwrap();
+
+        let (feeder, mut source) = MockInputSource::channel();
+        let (layout_tx, layout_rx) = mpsc::unbounded_channel();
+        let sink = Arc::new(MockInputSink::new());
+        let clipboard = Arc::new(MockClipboard::default());
+        let active_window = shared_active_window(ActiveWindow::with_defaults("firefox", "Firefox"));
+        let cancel = CancellationToken::new();
+
+        let handles = DaemonRuntimeHandles {
+            layout_change_rx: Some(layout_rx),
+            ..Default::default()
+        };
+
+        let task_sink = sink.clone();
+        let task_cancel = cancel.clone();
+        let daemon = tokio::spawn(async move {
+            run_daemon_loop(
+                &mut source,
+                task_sink,
+                clipboard,
+                active_window,
+                cfg,
+                handles,
+                task_cancel,
+            )
+            .await
+        });
+
+        // Switch to Bulgarian Cyrillic layout via the layout change channel.
+        layout_tx
+            .send(KeyboardLayout::new("bg", "phonetic"))
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        // Type physical keys for ":btw " — must NOT trigger Backspace expansion.
+        feeder.send(InputEvent::key_down(KeyCode::LShift)).unwrap();
+        feeder
+            .send(InputEvent::key_down(KeyCode::Semicolon))
+            .unwrap();
+        feeder.send(InputEvent::key_up(KeyCode::Semicolon)).unwrap();
+        feeder.send(InputEvent::key_up(KeyCode::LShift)).unwrap();
+        for k in [KeyCode::B, KeyCode::T, KeyCode::W, KeyCode::Space] {
+            feeder.send(InputEvent::key_down(k)).unwrap();
+            feeder.send(InputEvent::key_up(k)).unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert!(
+            !sink
+                .events()
+                .contains(&InputEvent::key_down(KeyCode::Backspace)),
+            "Cyrillic layout must not trigger Latin :btw hotstring"
+        );
+
+        cancel.cancel();
+        let _ = daemon.await;
     }
 
     async fn send_ipc(sock_path: &PathBuf, req: &IpcRequest) -> IpcResponse {

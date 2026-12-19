@@ -1,6 +1,6 @@
 use crate::clipboard::ClipboardBackend;
 use crate::config::{CompiledMacroAction, InjectMode};
-use crate::engine::text_injector::{inject_text, TextInjectError};
+use crate::engine::text_injector::{inject_text_with_layout, TextInjectError};
 use crate::event::InputEvent;
 use crate::io::InputSink;
 use crate::window::ActiveWindow;
@@ -17,6 +17,28 @@ pub async fn play_macro(
     clipboard: Arc<dyn ClipboardBackend>,
     active_window: ActiveWindow,
     default_inject_mode: InjectMode,
+    cancel: CancellationToken,
+) -> Result<(), TextInjectError> {
+    play_macro_with_layout(
+        actions,
+        sink,
+        clipboard,
+        active_window,
+        default_inject_mode,
+        true,
+        cancel,
+    )
+    .await
+}
+
+/// Execute a compiled macro sequence asynchronously against `sink` with active keyboard layout awareness.
+pub async fn play_macro_with_layout(
+    actions: Vec<CompiledMacroAction>,
+    sink: Arc<dyn InputSink>,
+    clipboard: Arc<dyn ClipboardBackend>,
+    active_window: ActiveWindow,
+    default_inject_mode: InjectMode,
+    is_us_qwerty: bool,
     cancel: CancellationToken,
 ) -> Result<(), TextInjectError> {
     for action in actions {
@@ -50,12 +72,13 @@ pub async fn play_macro(
                 }
             }
             CompiledMacroAction::TypeText(text) => {
-                inject_text(
+                inject_text_with_layout(
                     &text,
                     default_inject_mode,
                     Arc::clone(&sink),
                     Arc::clone(&clipboard),
                     active_window.clone(),
+                    is_us_qwerty,
                     cancel.clone(),
                 )
                 .await?;

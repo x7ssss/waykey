@@ -42,10 +42,28 @@ pub struct LuaContext {
 pub struct LuaRuntime;
 
 impl LuaRuntime {
-    /// Create a sandboxed Lua 5.4 VM (no `os`, `io`, `package`, or `debug` stdlibs).
+    /// Create a hardened sandboxed Lua 5.4 VM (no `os`, `io`, `package`, `debug`, `require`,
+    /// `dofile`, `loadfile`, `load`, `collectgarbage`, or `string.dump`).
     fn create_sandboxed_vm() -> Result<Lua, LuaError> {
         let libs = StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8 | StdLib::COROUTINE;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
+
+        let globals = lua.globals();
+        for forbidden in [
+            "os",
+            "io",
+            "require",
+            "dofile",
+            "loadfile",
+            "load",
+            "collectgarbage",
+        ] {
+            globals.set(forbidden, mlua::Value::Nil)?;
+        }
+        if let Ok(string_tbl) = globals.get::<Table>("string") {
+            string_tbl.set("dump", mlua::Value::Nil)?;
+        }
+
         Ok(lua)
     }
 

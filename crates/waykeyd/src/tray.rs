@@ -177,7 +177,10 @@ impl WayKeyTray {
             })
             .is_err()
         {
-            warn!(action = action_name, "failed to send tray command: daemon loop closed");
+            warn!(
+                action = action_name,
+                "failed to send tray command: daemon loop closed"
+            );
             return;
         }
 
@@ -193,7 +196,10 @@ impl WayKeyTray {
                     debug!(action = action_name, response = ?other, "tray action response");
                 }
                 Err(_) => {
-                    warn!(action = action_name, "daemon dropped tray command reply channel");
+                    warn!(
+                        action = action_name,
+                        "daemon dropped tray command reply channel"
+                    );
                 }
             }
         });

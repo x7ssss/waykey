@@ -5020,7 +5020,7 @@ dependencies = [
 
 [[package]]
 name = "waykey-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "mlua",
  "parking_lot",
@@ -5035,10 +5035,11 @@ dependencies = [
 
 [[package]]
 name = "waykey-gui"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
+ "libc",
  "serde_json",
  "slint",
  "slint-build",
@@ -5048,7 +5049,7 @@ dependencies = [
 
 [[package]]
 name = "waykeyctl"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5059,7 +5060,7 @@ dependencies = [
 
 [[package]]
 name = "waykeyd"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",

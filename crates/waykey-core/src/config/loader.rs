@@ -1,5 +1,5 @@
 use crate::config::schema::{
-    Config, InjectMode, MacroAction, MouseButton, DEFAULT_TERMINAL_APP_IDS,
+    Config, InjectMode, MacroAction, MouseButton, TapHoldMode, DEFAULT_TERMINAL_APP_IDS,
 };
 use crate::keycodes::{KeyCode, KeyParseError};
 use std::collections::{HashMap, HashSet};
@@ -11,6 +11,35 @@ use std::time::Duration;
 use thiserror::Error;
 
 static TMP_CONFIG_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Returns the default user configuration path (`$XDG_CONFIG_HOME/waykey/config.toml`,
+/// falling back to `$HOME/.config/waykey/config.toml`), or `None` if neither variable is set.
+pub fn default_config_path() -> Option<PathBuf> {
+    let xdg = std::env::var("XDG_CONFIG_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    default_config_path_from(xdg.as_deref(), home.as_deref())
+}
+
+/// Pure helper for [`default_config_path`] so path resolution is unit-testable without mutating
+/// process environment variables.
+pub fn default_config_path_from(
+    xdg_config_home: Option<&str>,
+    home: Option<&str>,
+) -> Option<PathBuf> {
+    if let Some(xdg) = xdg_config_home {
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed).join("waykey/config.toml"));
+        }
+    }
+    if let Some(home) = home {
+        let trimmed = home.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed).join(".config/waykey/config.toml"));
+        }
+    }
+    None
+}
 
 /// Structured errors returned when loading or validating a WayKey TOML configuration.
 #[derive(Debug, Error)]
@@ -58,6 +87,7 @@ pub struct CompiledRemap {
     pub to: KeyCode,
     pub hold: Option<KeyCode>,
     pub tap_timeout: Duration,
+    pub tap_hold_mode: TapHoldMode,
 }
 
 /// Validated, compiled hotstring expansion rule.
@@ -187,40 +217,43 @@ impl CompiledConfig {
 
         let mut kill_switch = Vec::with_capacity(raw.general.kill_switch.len());
         for (i, key_name) in raw.general.kill_switch.iter().enumerate() {
-            let code = key_name.parse::<KeyCode>().map_err(|source| {
-                ConfigError::InvalidKey {
+            let code = key_name
+                .parse::<KeyCode>()
+                .map_err(|source| ConfigError::InvalidKey {
                     context: format!("general.kill_switch[{i}]"),
                     source,
-                }
-            })?;
+                })?;
             kill_switch.push(code);
         }
 
         let mut remaps = HashMap::with_capacity(raw.remaps.len());
         for (idx, rule) in raw.remaps.into_iter().enumerate() {
-            let from = rule.from.parse::<KeyCode>().map_err(|source| {
-                ConfigError::InvalidKey {
+            let from = rule
+                .from
+                .parse::<KeyCode>()
+                .map_err(|source| ConfigError::InvalidKey {
                     context: format!("remaps[{idx}].from"),
                     source,
-                }
-            })?;
-            let to = rule.to.parse::<KeyCode>().map_err(|source| {
-                ConfigError::InvalidKey {
+                })?;
+            let to = rule
+                .to
+                .parse::<KeyCode>()
+                .map_err(|source| ConfigError::InvalidKey {
                     context: format!("remaps[{idx}].to"),
                     source,
-                }
-            })?;
+                })?;
             let hold = match rule.hold {
                 Some(h) => {
                     if rule.tap_timeout_ms == 0 {
                         return Err(ConfigError::InvalidTapTimeout { index: idx });
                     }
-                    Some(h.parse::<KeyCode>().map_err(|source| {
-                        ConfigError::InvalidKey {
-                            context: format!("remaps[{idx}].hold"),
-                            source,
-                        }
-                    })?)
+                    Some(
+                        h.parse::<KeyCode>()
+                            .map_err(|source| ConfigError::InvalidKey {
+                                context: format!("remaps[{idx}].hold"),
+                                source,
+                            })?,
+                    )
                 }
                 None => None,
             };
@@ -236,6 +269,7 @@ impl CompiledConfig {
                     to,
                     hold,
                     tap_timeout: Duration::from_millis(rule.tap_timeout_ms),
+                    tap_hold_mode: rule.tap_hold_mode,
                 },
             );
         }
@@ -296,12 +330,13 @@ impl CompiledConfig {
             let mut parsed_keys = Vec::with_capacity(rule.keys.len());
             let mut seen = HashSet::new();
             for (ki, key_name) in rule.keys.iter().enumerate() {
-                let code = key_name.parse::<KeyCode>().map_err(|source| {
-                    ConfigError::InvalidKey {
-                        context: format!("hotkeys[{idx}].keys[{ki}]"),
-                        source,
-                    }
-                })?;
+                let code =
+                    key_name
+                        .parse::<KeyCode>()
+                        .map_err(|source| ConfigError::InvalidKey {
+                            context: format!("hotkeys[{idx}].keys[{ki}]"),
+                            source,
+                        })?;
                 if seen.insert(code) {
                     parsed_keys.push(code);
                 }
@@ -324,32 +359,32 @@ impl CompiledConfig {
                         }
                         let mut codes = Vec::with_capacity(keys.len());
                         for (ki, k) in keys.iter().enumerate() {
-                            let code = k.parse::<KeyCode>().map_err(|source| {
-                                ConfigError::InvalidKey {
-                                    context: format!("hotkeys[{idx}].actions[{ai}].keys[{ki}]"),
-                                    source,
-                                }
-                            })?;
+                            let code =
+                                k.parse::<KeyCode>()
+                                    .map_err(|source| ConfigError::InvalidKey {
+                                        context: format!("hotkeys[{idx}].actions[{ai}].keys[{ki}]"),
+                                        source,
+                                    })?;
                             codes.push(code);
                         }
                         CompiledMacroAction::SendKeys(codes)
                     }
                     MacroAction::KeyDown { key } => {
-                        let code = key.parse::<KeyCode>().map_err(|source| {
-                            ConfigError::InvalidKey {
-                                context: format!("hotkeys[{idx}].actions[{ai}].key"),
-                                source,
-                            }
-                        })?;
+                        let code =
+                            key.parse::<KeyCode>()
+                                .map_err(|source| ConfigError::InvalidKey {
+                                    context: format!("hotkeys[{idx}].actions[{ai}].key"),
+                                    source,
+                                })?;
                         CompiledMacroAction::KeyDown(code)
                     }
                     MacroAction::KeyUp { key } => {
-                        let code = key.parse::<KeyCode>().map_err(|source| {
-                            ConfigError::InvalidKey {
-                                context: format!("hotkeys[{idx}].actions[{ai}].key"),
-                                source,
-                            }
-                        })?;
+                        let code =
+                            key.parse::<KeyCode>()
+                                .map_err(|source| ConfigError::InvalidKey {
+                                    context: format!("hotkeys[{idx}].actions[{ai}].key"),
+                                    source,
+                                })?;
                         CompiledMacroAction::KeyUp(code)
                     }
                     MacroAction::SleepMs { ms } => {

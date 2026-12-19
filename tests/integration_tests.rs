@@ -146,6 +146,7 @@ fn e2e_virtual_device_self_filtering_prevents_feedback_loop() {
         supports_keys: true,
         supports_keyboard_keys: true,
         supports_relative: true,
+        supports_abs_pointer_or_gamepad: false,
     };
     let spoofed_name_only = DeviceInfo {
         path: PathBuf::from("/dev/input/event98"),
@@ -155,6 +156,7 @@ fn e2e_virtual_device_self_filtering_prevents_feedback_loop() {
         supports_keys: true,
         supports_keyboard_keys: true,
         supports_relative: false,
+        supports_abs_pointer_or_gamepad: false,
     };
     let real_keyboard = DeviceInfo {
         path: PathBuf::from("/dev/input/event3"),
@@ -164,6 +166,7 @@ fn e2e_virtual_device_self_filtering_prevents_feedback_loop() {
         supports_keys: true,
         supports_keyboard_keys: true,
         supports_relative: false,
+        supports_abs_pointer_or_gamepad: false,
     };
 
     assert!(is_virtual_waykey_device(&waykey_virtual));
@@ -348,7 +351,10 @@ immediate = true
 
     let firefox_downs = pressed_keys_sequence(&sink.events());
     assert_eq!(
-        firefox_downs.iter().filter(|k| **k == KeyCode::Backspace).count(),
+        firefox_downs
+            .iter()
+            .filter(|k| **k == KeyCode::Backspace)
+            .count(),
         6
     );
     assert!(firefox_downs.contains(&KeyCode::LCtrl));
@@ -371,7 +377,10 @@ immediate = true
 
     let kitty_downs = pressed_keys_sequence(&sink.events());
     assert_eq!(
-        kitty_downs.iter().filter(|k| **k == KeyCode::Backspace).count(),
+        kitty_downs
+            .iter()
+            .filter(|k| **k == KeyCode::Backspace)
+            .count(),
         6
     );
     let paste_slice = &kitty_downs[kitty_downs.len() - 3..];
@@ -480,10 +489,7 @@ actions = [{ type = "send_keys", keys = ["F7"] }]
         Some(win_change_tx.clone()),
     );
     let kde_win = kde_receiver
-        .apply_update(
-            "org.kde.konsole".to_string(),
-            "fish — Konsole".to_string(),
-        )
+        .apply_update("org.kde.konsole".to_string(), "fish — Konsole".to_string())
         .unwrap();
     assert!(kde_win.is_terminal);
     tokio::time::sleep(Duration::from_millis(30)).await;
@@ -538,6 +544,7 @@ to = "Esc"
         config_path: Some(cfg_path.clone()),
         window_backend_name: "mock".to_string(),
         window_change_rx: None,
+        layout_change_rx: None,
         control_rx: Some(ctrl_rx),
         inspect_tx: Some(inspect_tx),
         paused_tx: None,
@@ -578,7 +585,9 @@ to = "Esc"
     ));
     tap(&feeder, KeyCode::CapsLock);
     tokio::time::sleep(Duration::from_millis(20)).await;
-    assert!(sink.events().contains(&InputEvent::key_down(KeyCode::CapsLock)));
+    assert!(sink
+        .events()
+        .contains(&InputEvent::key_down(KeyCode::CapsLock)));
     assert!(!sink.events().contains(&InputEvent::key_down(KeyCode::Esc)));
 
     // 3. resume -> CapsLock remaps to Esc again
@@ -618,7 +627,9 @@ to = "Enter"
 
     tap(&feeder, KeyCode::CapsLock);
     tokio::time::sleep(Duration::from_millis(20)).await;
-    assert!(sink.events().contains(&InputEvent::key_down(KeyCode::Backspace)));
+    assert!(sink
+        .events()
+        .contains(&InputEvent::key_down(KeyCode::Backspace)));
 
     cancel.cancel();
     let _ = daemon.await;
@@ -671,7 +682,9 @@ async fn e2e_shutdown_flushes_held_keys_and_forwards_raw_passthrough_events() {
             value: 0x7001c,
         })
         .unwrap();
-    feeder.send(InputEvent::key_down(KeyCode::MouseLeft)).unwrap();
+    feeder
+        .send(InputEvent::key_down(KeyCode::MouseLeft))
+        .unwrap();
     feeder.send(InputEvent::Sync).unwrap();
 
     tokio::time::sleep(Duration::from_millis(25)).await;

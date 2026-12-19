@@ -51,8 +51,8 @@
             postInstall = ''
               install -Dm644 packaging/99-waykey.rules $out/lib/udev/rules.d/99-waykey.rules
 
-              install -Dm644 packaging/waykey.service $out/lib/systemd/user/waykey.service
-              substituteInPlace $out/lib/systemd/user/waykey.service \
+              install -Dm644 packaging/waykeyd.service $out/lib/systemd/user/waykeyd.service
+              substituteInPlace $out/lib/systemd/user/waykeyd.service \
                 --replace-fail "%h/.local/bin/waykeyd" "$out/bin/waykeyd"
 
               install -Dm644 packaging/waykey.desktop $out/share/applications/waykey.desktop

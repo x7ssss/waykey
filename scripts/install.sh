@@ -86,8 +86,8 @@ if [[ -f "${BUNDLE_ROOT}/examples/script.lua" ]]; then
     fi
 fi
 
-install -m 0644 "${BUNDLE_ROOT}/packaging/waykey.service" "${SYSTEMD_DIR}/waykey.service"
-echo "Installed user service:   ${SYSTEMD_DIR}/waykey.service"
+install -m 0644 "${BUNDLE_ROOT}/packaging/waykeyd.service" "${SYSTEMD_DIR}/waykeyd.service"
+echo "Installed user service:   ${SYSTEMD_DIR}/waykeyd.service"
 
 if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload || true
@@ -109,7 +109,7 @@ User-level installation complete:
   - ${BIN_DIR}/waykey-gui
   - ${APPLICATIONS_DIR}/waykey.desktop
   - ${ICONS_DIR}/waykey.svg
-  - ${SYSTEMD_DIR}/waykey.service
+  - ${SYSTEMD_DIR}/waykeyd.service
 
 Run these commands once to grant non-root /dev/input and /dev/uinput access:
   sudo install -Dm644 "${BUNDLE_ROOT}/packaging/99-waykey.rules" /etc/udev/rules.d/99-waykey.rules
@@ -120,6 +120,6 @@ Then log out and back in, verify with:
   ${BIN_DIR}/waykeyctl doctor
 
 And enable the user service:
-  systemctl --user enable --now waykey.service
+  systemctl --user enable --now waykeyd.service
 EOF
 fi

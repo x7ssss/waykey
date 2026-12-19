@@ -58,7 +58,9 @@ pub fn resolve_hyprland_socket_path(signature: &str) -> PathBuf {
 ///
 /// Returns `Some((app_id, title))` for `activewindow>>...` lines, or `None` for other events.
 pub fn parse_hyprland_event_line(line: &str) -> Option<(String, String)> {
-    let payload = line.trim_end_matches(['\r', '\n']).strip_prefix("activewindow>>")?;
+    let payload = line
+        .trim_end_matches(['\r', '\n'])
+        .strip_prefix("activewindow>>")?;
     let (class, title) = match payload.split_once(',') {
         Some((c, t)) => (c.trim().to_string(), t.trim().to_string()),
         None => (payload.trim().to_string(), String::new()),

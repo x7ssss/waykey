@@ -334,9 +334,7 @@ fn command_in_path(bin: &str) -> bool {
 }
 
 fn detect_compositor_label() -> &'static str {
-    if std::env::var("HYPRLAND_INSTANCE_SIGNATURE")
-        .is_ok_and(|v| !v.trim().is_empty())
-    {
+    if std::env::var("HYPRLAND_INSTANCE_SIGNATURE").is_ok_and(|v| !v.trim().is_empty()) {
         "hyprland (HYPRLAND_INSTANCE_SIGNATURE)"
     } else if std::env::var("KDE_FULL_SESSION")
         .is_ok_and(|v| v.eq_ignore_ascii_case("true") || v == "1")

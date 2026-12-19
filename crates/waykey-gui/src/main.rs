@@ -1,4 +1,5 @@
 mod config_store;
+mod daemon_launcher;
 mod ipc;
 
 use anyhow::Result;
@@ -8,6 +9,7 @@ use config_store::{
     delete_remap, format_hotkey_summary, inject_mode_from_index, inject_mode_to_index, load_config,
     save_config_atomic, HotkeyActionKind,
 };
+use daemon_launcher::{start_daemon_and_wait, START_WAIT_TIMEOUT};
 use ipc::{fetch_status, reload_daemon, set_paused, IpcError};
 use slint::{ComponentHandle, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
@@ -16,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::Duration;
-use waykey_core::{default_socket_path, import_ahk_file, Config};
+use waykey_core::{default_socket_path, import_ahk_file, Config, DaemonStatus};
 
 slint::include_modules!();
 
@@ -42,6 +44,7 @@ struct AppState {
     config: Config,
     daemon_paused: bool,
     import_rx: Option<std::sync::mpsc::Receiver<Result<Option<PathBuf>, String>>>,
+    start_rx: Option<std::sync::mpsc::Receiver<Result<DaemonStatus, String>>>,
 }
 
 fn main() -> Result<()> {
@@ -70,6 +73,7 @@ fn main() -> Result<()> {
         config,
         daemon_paused: false,
         import_rx: None,
+        start_rx: None,
     }));
 
     ui.set_config_path_text(SharedString::from(config_path.display().to_string()));
@@ -91,6 +95,25 @@ fn main() -> Result<()> {
 
     // 80ms polling timer used only while the native file picker dialog is open.
     let import_timer = Rc::new(Timer::default());
+    // 80ms polling timer used while starting waykeyd in the background.
+    let start_timer = Rc::new(Timer::default());
+
+    // Footer: Start Daemon button (shown when offline)
+    {
+        let ui_weak = ui.as_weak();
+        let state = Rc::clone(&state);
+        let start_timer = Rc::clone(&start_timer);
+        ui.on_start_daemon(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                trigger_start_daemon(&ui, &state, &start_timer);
+            }
+        });
+    }
+
+    // Auto-start waykeyd on GUI launch if the IPC socket is offline.
+    if initial_status.is_none() {
+        trigger_start_daemon(&ui, &state, &start_timer);
+    }
 
     // Header: Import .ahk
     {
@@ -446,41 +469,116 @@ fn sync_config_to_ui(ui: &AppWindow, config: &Config) {
     ui.set_default_hotstring_mode(inject_mode_to_index(config.general.default_hotstring_mode));
 }
 
+fn trigger_start_daemon(ui: &AppWindow, state: &Rc<RefCell<AppState>>, start_timer: &Rc<Timer>) {
+    if ui.get_daemon_starting() {
+        return;
+    }
+
+    ui.set_daemon_starting(true);
+    ui.set_daemon_state_text(SharedString::from("Starting..."));
+    set_footer(ui, "Starting waykeyd...", false);
+
+    let (config_path, socket_path) = {
+        let st = state.borrow();
+        (st.config_path.clone(), st.socket_path.clone())
+    };
+
+    let (tx, rx) = std::sync::mpsc::channel::<Result<DaemonStatus, String>>();
+    state.borrow_mut().start_rx = Some(rx);
+
+    std::thread::spawn(move || {
+        let res = start_daemon_and_wait(&config_path, &socket_path, START_WAIT_TIMEOUT);
+        let _ = tx.send(res);
+    });
+
+    let ui_weak = ui.as_weak();
+    let state_poll = Rc::clone(state);
+    let timer_weak = Rc::downgrade(start_timer);
+    start_timer.start(TimerMode::Repeated, Duration::from_millis(80), move || {
+        let recv_outcome = {
+            let st = state_poll.borrow();
+            st.start_rx.as_ref().map(|rx| rx.try_recv())
+        };
+
+        match recv_outcome {
+            Some(Ok(start_res)) => {
+                state_poll.borrow_mut().start_rx = None;
+                if let Some(t) = timer_weak.upgrade() {
+                    t.stop();
+                }
+                let Some(ui) = ui_weak.upgrade() else {
+                    return;
+                };
+                ui.set_daemon_starting(false);
+
+                match start_res {
+                    Ok(status) => {
+                        apply_online_status(&ui, &state_poll, status);
+                        set_footer(&ui, "Daemon started", false);
+                    }
+                    Err(err) => {
+                        poll_and_apply_status(&ui, &state_poll);
+                        set_footer(&ui, &err, true);
+                    }
+                }
+            }
+            Some(Err(std::sync::mpsc::TryRecvError::Empty)) => {}
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) | None => {
+                state_poll.borrow_mut().start_rx = None;
+                if let Some(t) = timer_weak.upgrade() {
+                    t.stop();
+                }
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.set_daemon_starting(false);
+                    poll_and_apply_status(&ui, &state_poll);
+                }
+            }
+        }
+    });
+}
+
+fn apply_online_status(ui: &AppWindow, state: &Rc<RefCell<AppState>>, status: DaemonStatus) {
+    state.borrow_mut().daemon_paused = status.paused;
+    ui.set_daemon_online(true);
+    ui.set_daemon_paused(status.paused);
+
+    let state_label = if status.paused { "Paused" } else { "Running" };
+    ui.set_daemon_state_text(SharedString::from(state_label));
+    ui.set_telemetry_state(SharedString::from(state_label));
+    ui.set_telemetry_window_backend(SharedString::from(status.window_backend));
+    let app_id_display = if status.active_window.app_id.trim().is_empty() {
+        "<none>"
+    } else {
+        status.active_window.app_id.as_str()
+    };
+    ui.set_telemetry_active_app_id(SharedString::from(app_id_display));
+    ui.set_telemetry_is_terminal(SharedString::from(if status.active_window.is_terminal {
+        "true"
+    } else {
+        "false"
+    }));
+    ui.set_telemetry_rule_counts(SharedString::from(format!(
+        "remaps={}  hotstrings={}  hotkeys={}",
+        status.remaps_count, status.hotstrings_count, status.hotkeys_count
+    )));
+}
+
 fn poll_and_apply_status(ui: &AppWindow, state: &Rc<RefCell<AppState>>) {
     let socket_path = state.borrow().socket_path.clone();
     match fetch_status(&socket_path) {
         Ok(status) => {
-            state.borrow_mut().daemon_paused = status.paused;
-            ui.set_daemon_online(true);
-            ui.set_daemon_paused(status.paused);
-
-            let state_label = if status.paused { "Paused" } else { "Running" };
-            ui.set_daemon_state_text(SharedString::from(state_label));
-            ui.set_telemetry_state(SharedString::from(state_label));
-            ui.set_telemetry_window_backend(SharedString::from(status.window_backend));
-            let app_id_display = if status.active_window.app_id.trim().is_empty() {
-                "<none>"
-            } else {
-                status.active_window.app_id.as_str()
-            };
-            ui.set_telemetry_active_app_id(SharedString::from(app_id_display));
-            ui.set_telemetry_is_terminal(SharedString::from(
-                if status.active_window.is_terminal {
-                    "true"
-                } else {
-                    "false"
-                },
-            ));
-            ui.set_telemetry_rule_counts(SharedString::from(format!(
-                "remaps={}  hotstrings={}  hotkeys={}",
-                status.remaps_count, status.hotstrings_count, status.hotkeys_count
-            )));
+            apply_online_status(ui, state, status);
         }
         Err(_) => {
             state.borrow_mut().daemon_paused = false;
             ui.set_daemon_online(false);
             ui.set_daemon_paused(false);
-            ui.set_daemon_state_text(SharedString::from("Offline"));
+            let label = if ui.get_daemon_starting() {
+                "Starting..."
+            } else {
+                "Offline"
+            };
+            ui.set_daemon_state_text(SharedString::from(label));
             ui.set_telemetry_state(SharedString::from("Daemon not running"));
             ui.set_telemetry_window_backend(SharedString::from("-"));
             ui.set_telemetry_active_app_id(SharedString::from("-"));

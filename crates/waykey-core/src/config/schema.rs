@@ -85,11 +85,7 @@ impl Default for GeneralConfig {
 }
 
 fn default_kill_switch() -> Vec<String> {
-    vec![
-        "LCtrl".to_string(),
-        "Space".to_string(),
-        "Esc".to_string(),
-    ]
+    vec!["LCtrl".to_string(), "Space".to_string(), "Esc".to_string()]
 }
 
 fn default_terminal_app_ids() -> Vec<String> {
@@ -97,6 +93,24 @@ fn default_terminal_app_ids() -> Vec<String> {
         .iter()
         .map(|s| (*s).to_string())
         .collect()
+}
+
+/// Resolution strategy for dual-function tap-hold remaps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TapHoldMode {
+    /// Immediately resolve as HOLD if any other key is pressed while the tap-hold key is pending
+    /// (default). Ensures fast modifier chords like `CapsLock+C` under `tap_timeout_ms` reliably
+    /// emit `Ctrl+C`.
+    #[default]
+    TapHoldPress,
+    /// Resolve as HOLD if another key is both pressed and released while the tap-hold key is held
+    /// (nested), or when `tap_timeout_ms` expires. Overlapping rollover (e.g. `"fj"`) resolves as
+    /// TAP and preserves original key order.
+    TapHoldRelease,
+    /// Resolve as HOLD only when `tap_timeout_ms` expires. Any release before the timeout resolves
+    /// as TAP while buffering overlapping key presses to preserve original letter order.
+    TapHoldTimeout,
 }
 
 /// 1:1 key remap or dual-function tap-hold rule under `[[remaps]]`.
@@ -109,6 +123,8 @@ pub struct RemapRule {
     pub hold: Option<String>,
     #[serde(default = "default_tap_timeout_ms")]
     pub tap_timeout_ms: u64,
+    #[serde(default)]
+    pub tap_hold_mode: TapHoldMode,
 }
 
 fn default_tap_timeout_ms() -> u64 {

@@ -1,5 +1,5 @@
 use crate::config::schema::{
-    Config, HotkeyRule, HotstringRule, MacroAction, RemapRule, DEFAULT_TAP_TIMEOUT_MS,
+    Config, HotkeyRule, HotstringRule, MacroAction, RemapRule, TapHoldMode, DEFAULT_TAP_TIMEOUT_MS,
 };
 use crate::keycodes::KeyCode;
 use std::path::Path;
@@ -146,6 +146,7 @@ pub fn import_ahk_str(input: &str, config: &mut Config) -> ImportReport {
                         to: to_code.to_string(),
                         hold: None,
                         tap_timeout_ms: DEFAULT_TAP_TIMEOUT_MS,
+                        tap_hold_mode: TapHoldMode::default(),
                     };
                     merge_remap(config, rule, from_code, to_code, *line_no, raw, &mut report);
                     i += 1;
@@ -616,10 +617,7 @@ fn strip_hotkey_prefixes(lhs: &str) -> (&str, bool) {
 fn has_hotkey_modifiers(lhs: &str) -> bool {
     let (s, _) = strip_hotkey_prefixes(lhs);
     let mut chars = s.chars().peekable();
-    matches!(
-        chars.peek(),
-        Some('^' | '!' | '+' | '#' | '<' | '>')
-    ) && s.len() > 1
+    matches!(chars.peek(), Some('^' | '!' | '+' | '#' | '<' | '>')) && s.len() > 1
 }
 
 /// Parse an AHK hotkey LHS like `^!t`, `#+Enter`, `~LCtrl & c`, `>^a`, or `F1`.
@@ -681,8 +679,8 @@ fn parse_hotkey_trigger(lhs: &str) -> Result<ParsedHotkeyTrigger, String> {
         }
     }
 
-    let trigger_key = parse_ahk_key_name(s.trim())
-        .ok_or_else(|| format!("unknown hotkey key '{}'", s.trim()))?;
+    let trigger_key =
+        parse_ahk_key_name(s.trim()).ok_or_else(|| format!("unknown hotkey key '{}'", s.trim()))?;
     push_unique(&mut keys, trigger_key);
 
     Ok(ParsedHotkeyTrigger {
@@ -895,8 +893,8 @@ fn parse_brace_token(
     }
 
     let parts: Vec<&str> = token.split_whitespace().collect();
-    let key_code = parse_ahk_key_name(parts[0])
-        .ok_or_else(|| format!("unknown key '{{{token}}}' in Send"))?;
+    let key_code =
+        parse_ahk_key_name(parts[0]).ok_or_else(|| format!("unknown key '{{{token}}}' in Send"))?;
 
     if parts.len() == 2 {
         if parts[1].eq_ignore_ascii_case("down") {

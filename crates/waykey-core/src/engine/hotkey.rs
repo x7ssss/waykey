@@ -4,6 +4,20 @@ use crate::keycodes::KeyCode;
 use crate::window::matches_app_id;
 use std::collections::HashSet;
 
+/// Harmless unmapped key tapped when suppressing a hotkey while Super/Alt is held,
+/// preventing KDE Plasma / desktop shells from treating the modifier release as a bare
+/// Super/Alt tap (which would open the application launcher or flash menu bars).
+pub const SUPPRESS_DUMMY_KEY: KeyCode = KeyCode::F24;
+
+/// Returns `true` if releasing this modifier alone triggers desktop shell / menu-bar actions.
+#[inline]
+const fn is_bare_tap_sensitive_modifier(code: KeyCode) -> bool {
+    matches!(
+        code,
+        KeyCode::LSuper | KeyCode::RSuper | KeyCode::LAlt | KeyCode::RAlt
+    )
+}
+
 /// Result of feeding a post-remap event into [`HotkeyMatcher`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyOutcome {
@@ -15,7 +29,9 @@ pub enum HotkeyOutcome {
     Triggered {
         actions: Vec<CompiledMacroAction>,
         lua: Option<CompiledLuaCall>,
-        forward_event: Option<InputEvent>,
+        /// Events to emit synchronously (either the forwarded trigger event when `suppress=false`,
+        /// or a harmless dummy key tap when `suppress=true` with a bare Super/Alt modifier held).
+        emit_events: Vec<InputEvent>,
     },
 }
 
@@ -50,6 +66,8 @@ impl HotkeyMatcher {
 
         match state {
             KeyState::Pressed => {
+                // Exact modifier matching: every required modifier in `hk.modifiers` must be held,
+                // AND no extra modifier keys outside `hk.modifiers` may be currently held.
                 // Prefer app-specific hotkeys first, then most modifiers.
                 let matched = self
                     .hotkeys
@@ -57,6 +75,11 @@ impl HotkeyMatcher {
                     .filter(|hk| {
                         hk.trigger == code
                             && hk.modifiers.iter().all(|m| self.pressed_keys.contains(m))
+                            && self
+                                .pressed_keys
+                                .iter()
+                                .filter(|&&k| k.is_modifier() && k != code)
+                                .all(|k| hk.modifiers.contains(k))
                             && match &hk.app_id {
                                 Some(rule_app) => matches_app_id(active_app_id, rule_app),
                                 None => true,
@@ -65,19 +88,31 @@ impl HotkeyMatcher {
                     .max_by_key(|hk| (hk.app_id.is_some() as usize, hk.modifiers.len()))
                     .cloned();
 
+                let has_bare_tap_modifier = self
+                    .pressed_keys
+                    .iter()
+                    .any(|&k| k != code && is_bare_tap_sensitive_modifier(k));
+
                 self.pressed_keys.insert(code);
 
                 if let Some(hk) = matched {
-                    let forward_event = if hk.suppress {
+                    let emit_events = if hk.suppress {
                         self.suppressed_triggers.insert(code);
-                        None
+                        if has_bare_tap_modifier {
+                            vec![
+                                InputEvent::key_down(SUPPRESS_DUMMY_KEY),
+                                InputEvent::key_up(SUPPRESS_DUMMY_KEY),
+                            ]
+                        } else {
+                            Vec::new()
+                        }
                     } else {
-                        Some(event)
+                        vec![event]
                     };
                     return HotkeyOutcome::Triggered {
                         actions: hk.actions,
                         lua: hk.lua,
-                        forward_event,
+                        emit_events,
                     };
                 }
 
