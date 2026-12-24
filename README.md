@@ -112,6 +112,10 @@ waykeyctl reload   # Hot-reload config.toml and Lua scripts
 waykeyctl doctor   # Check /dev/input, /dev/uinput, wl-clipboard, and socket health
 ```
 
+## Contact & Support
+
+Questions or bug reports? Open an issue on GitHub or reach out on Discord: `x7sss`.
+
 ## License
 
-WayKey is licensed under the [GNU General Public License v3.0](LICENSE).
+Copyright (C) 2026 x7sss. WayKey is licensed under the GNU General Public License v3.0. See [LICENSE](LICENSE) for details.
